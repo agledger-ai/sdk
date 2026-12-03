@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-03
+
 ### Added
 
 - **`@agledger/sdk/verify` holds an export to the checkpoint it embeds and verifies its Receipts** (`@agledger/verify-core`'s `checkpoint_evidence` and `receipts` checks). The result reports `checkpointEvidence` and `receipts`; `CheckpointEvidenceReport`, `ReceiptCounts` and `ExportOptionalCheck` are re-exported. `RecordAuditExport.exportMetadata` reads `schemaRef`, the schema reference the Record's creation entry signs.
