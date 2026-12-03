@@ -538,3 +538,17 @@ describe('oidcCertCredential', () => {
     expect(credential.publicKeyJwk).toEqual(server.exchanges[0].body.publicKeyJwk);
   });
 });
+
+describe('one credential, one Server', () => {
+  it('serves every client for its Server from one exchange, and refuses a client for another Server', async () => {
+    const server = fakeServer();
+    const credential = oidcCertCredential({ getOidcToken: tokenSource() });
+    await client(server.fetch, credential).auth.getMe();
+    await client(server.fetch, credential).auth.getMe();
+    expect(server.exchanges).toHaveLength(1);
+
+    const other = new AgledgerClient({ baseUrl: 'https://other.test', bearerToken: credential, fetch: server.fetch as typeof globalThis.fetch, maxRetries: 0 });
+    await expect(other.auth.getMe()).rejects.toThrow(/holds a cert from https:\/\/agledger\.test.*separate oidcCertCredential\(\) for https:\/\/other\.test/);
+    expect(server.exchanges).toHaveLength(1);
+  });
+});

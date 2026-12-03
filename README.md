@@ -181,7 +181,11 @@ refused, a repeated token throws `OidcExchangeError` (409) saying so.
 
 The credential generates one Ed25519 key pair in memory and never writes it
 anywhere. Each exchange proves possession of that key, so the cert is bound to
-this process. The token decides which agent the cert binds to: the trusted
+this process. Build one credential per process for each Server and pass it to
+every client for that Server: each credential makes its own exchanges, and the
+Server budgets exchanges per source address (30 a minute by default), shared by
+every OIDC caller behind that address. A credential used with a second Server
+throws `ConfigurationError`, since a cert is good only where it was issued. The token decides which agent the cert binds to: the trusted
 issuer's `claimMapping.agent_id`, or the agent carrying the token's
 `oidcIss`/`oidcSub` (set with `client.agents.update()` or in provisioning), or
 auto-provisioning. `agentId` is only an assertion: when it names a different

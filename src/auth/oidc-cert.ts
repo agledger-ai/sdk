@@ -120,6 +120,9 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
 
   let cached: { token: string; refreshAt: number; expiresAt: number } | undefined;
   let inflight: Promise<string> | undefined;
+  // A cert is one Server's. Shared between clients for two Servers, each
+  // would be handed the other's cert, refuse it, and spend an exchange.
+  let server: string | undefined;
 
   async function exchange(ctx: BearerTokenContext): Promise<string> {
     const oidcToken = await getOidcToken();
@@ -191,6 +194,12 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
     publicKeyJwk: Object.freeze({ ...publicKeyJwk }),
 
     async getToken(ctx: BearerTokenContext): Promise<string> {
+      server ??= ctx.baseUrl;
+      if (ctx.baseUrl !== server) {
+        throw new ConfigurationError(
+          `This OIDC cert credential holds a cert from ${server}, and a cert is good only on the Server that issued it. Build a separate oidcCertCredential() for ${ctx.baseUrl}.`,
+        );
+      }
       if (inflight) return inflight;
       const refused =
         !!cached && ctx.forceRefresh && (ctx.rejectedToken === undefined || ctx.rejectedToken === cached.token);

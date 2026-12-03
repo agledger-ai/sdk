@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- An `oidcCertCredential()` serves one Server. Passed to a client for a second Server, it throws `ConfigurationError` instead of handing that Server the first one's cert, which was refused and re-exchanged on every alternation. The README says to build one credential per process for each Server, since the Server budgets cert exchanges per source address.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 
 ## [3.2.0] - 2026-11-23
