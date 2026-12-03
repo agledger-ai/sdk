@@ -88,6 +88,13 @@ const ON_BEHALF_OF_ROUTES: ReadonlyArray<readonly [method: string, pattern: RegE
   ['POST', /\/v1\/disputes\/[^/]+\/resolve$/],
 ];
 
+/**
+ * Marks a call made through `client.request()`. The escape hatch reaches
+ * routes this SDK does not model, including ones a newer Server delegates, so
+ * its `onBehalfOf` goes out as given and the Server answers for it.
+ */
+export const ESCAPE_HATCH: unique symbol = Symbol('agledger.escapeHatch');
+
 /** Whether `AGLedger-On-Behalf-Of` may ride a request to this method and URL. */
 export function acceptsOnBehalfOf(method: string, url: string): boolean {
   const { pathname } = new URL(url);
@@ -831,7 +838,8 @@ export class HttpClient {
    */
   private async send<T>(spec: SendSpec<T>): Promise<T> {
     const { method, url, options, idempotencyKey } = spec;
-    if (options?.onBehalfOf && !acceptsOnBehalfOf(method, url)) {
+    const viaEscapeHatch = (options as { [ESCAPE_HATCH]?: true } | undefined)?.[ESCAPE_HATCH] === true;
+    if (options?.onBehalfOf && !viaEscapeHatch && !acceptsOnBehalfOf(method, url)) {
       throw new ConfigurationError(
         `onBehalfOf is not accepted on ${method} ${new URL(url).pathname}: the Server takes the AGLedger-On-Behalf-Of header on Record writes, completions, disputes, references, compliance filings and A2A only.`,
       );

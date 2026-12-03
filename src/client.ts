@@ -1,5 +1,5 @@
 import type { AgledgerClientOptions, RateLimitInfo, RequestOptions } from './types.js';
-import { HttpClient } from './http.js';
+import { ESCAPE_HATCH, HttpClient } from './http.js';
 import { RecordsResource } from './resources/records.js';
 import { CompletionsResource } from './resources/completions.js';
 import { GateResource } from './resources/gate.js';
@@ -74,8 +74,11 @@ export class AgledgerClient {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
-    options?: RequestOptions & { query?: Record<string, unknown> },
+    callOptions?: RequestOptions & { query?: Record<string, unknown> },
   ): Promise<T> {
+    // The typed methods refuse onBehalfOf on a route the Server does not seal
+    // it on; here it is sent as given, since the route may be newer than this SDK.
+    const options = callOptions === undefined ? undefined : { ...callOptions, [ESCAPE_HATCH]: true as const };
     switch (method) {
       case 'GET':
         return this.http.get<T>(path, options?.query, options);

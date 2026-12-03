@@ -110,4 +110,10 @@ describe('AGLedger-On-Behalf-Of routes', () => {
     await expect(c.admin.revokeAgentCerts('a', { onBehalfOf: 'jws' })).rejects.toBeInstanceOf(ConfigurationError);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it('client.request() sends it as given, so a route newer than the SDK can take it', async () => {
+    const { fetch, c } = client();
+    await c.request('POST', '/v1/records/r/some-future-write', {}, { onBehalfOf: 'jws' });
+    expect(headerOf(fetch)).toBe('jws');
+  });
 });
