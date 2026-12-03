@@ -3526,6 +3526,12 @@ export interface RecordAuditExport {
     chainIntegrityDetail?: AuditChainIntegrityDetail | null;
     signatureCoverage?: AuditSignatureCoverage;
     integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
+    /**
+     * The schema reference the Record's creation entry signs, read from that
+     * entry's envelope, never from the Record row. Null when the creation entry
+     * signs none. A field the Server could not resolve is absent.
+     */
+    schemaRef?: { publisher?: string; type?: string; version?: string; manifestDigest?: string } | null;
     /** Whether the Record's signed `schemaRef` still matches the registration it names. */
     schemaBinding?: RecordSchemaBinding;
     /** The signed checkpoint and external anchor covering this chain, and how much of the chain they cover. */

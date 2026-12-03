@@ -34,7 +34,10 @@ export type {
   KeyRegistryFinding,
   KeyRegistryFindingCode,
   OptionalCheck,
+  ExportOptionalCheck,
   CheckApplicability,
+  CheckpointEvidenceReport,
+  ReceiptCounts,
 } from '@agledger/verify-core';
 
 /**
