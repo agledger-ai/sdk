@@ -262,6 +262,8 @@ reusable either way.
 | `client.references` | Cross-system reference lookups (Record + agent surfaces) |
 | `client.verificationKeys` | Public signing-key set for offline audit verification |
 
+Needs AGLedger Server 3.1.0: `records.decline` and `performerResponse`, `scitt.listCheckpoints` and `getConsistencyProof`, `schemas.disableVersion` and `enableVersion`, `compliance.exportSchemaChain`, the ephemeral-cert and issuer methods on `client.admin`, and the federation pause, resume, resend, DLQ-entry, legs and peer-records methods. A 3.1.0 Server can hold back a page of the bulk audit export; `exportAuditVaultAll` waits it out.
+
 ## Types
 
 There are **no built-in Types**. An org owns its entire type namespace (no reserved prefixes). A Type is a versioned JSON Schema you register that defines a Record's criteria/completion shape and gate rules; the API validates each Record server-side against it.
