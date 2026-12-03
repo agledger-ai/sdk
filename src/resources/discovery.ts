@@ -3,8 +3,7 @@ import type {
   ConformanceResponse,
   FederationKeyHistory,
   RequestOptions,
-  Listing,
-  ScopeProfileInfo,
+  ScopeProfileList,
   RecordLifecycleInfo,
 } from '../types.js';
 
@@ -15,9 +14,9 @@ import type {
 export class DiscoveryResource {
   constructor(private readonly http: HttpClient) {}
 
-  /** List every scope profile. Public discovery endpoint; one response, no cursor. */
-  getScopeProfiles(options?: RequestOptions): Promise<Listing<ScopeProfileInfo>> {
-    return this.http.get<Listing<ScopeProfileInfo>>('/v1/scope-profiles', undefined, options);
+  /** List every scope profile, with the `scopeImplications` between scopes (holding a scope also grants what it implies). Public discovery endpoint; one response, no cursor. */
+  getScopeProfiles(options?: RequestOptions): Promise<ScopeProfileList> {
+    return this.http.get<ScopeProfileList>('/v1/scope-profiles', undefined, options);
   }
 
   /** Get the server's protocol conformance summary (features, Types, limits). */

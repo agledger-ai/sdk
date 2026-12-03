@@ -10,6 +10,10 @@ import type {
   AuditStreamParams,
   AuditStreamResult,
   AuditVaultExportParams,
+  AuditVaultExportPage,
+  AutoPaginateOptions,
+  SchemaChainExport,
+  SchemaChainExportParams,
   VaultCheckpoint,
   ListVaultCheckpointsParams,
   Page,
@@ -82,9 +86,47 @@ export class ComplianceResource {
     return this.http.get<ComplianceRecord>(path`/v1/records/${recordId}/compliance-records/${complianceRecordId}`, undefined, options);
   }
 
-  /** Export the entire audit vault (platform-wide; admin-only). */
-  exportAuditVault(params?: AuditVaultExportParams, options?: RequestOptions): Promise<Record<string, unknown>> {
-    return this.http.get('/v1/audit-vault/export', params as Record<string, unknown>, options);
+  /**
+   * Export the entire audit vault (platform-wide; admin-only), one page.
+   *
+   * A page with `heldBack: true` stopped short of entries a long transaction
+   * on the Server has not committed, and can come back empty with `hasMore:
+   * true`. That is not the end: wait `retryAfterSeconds` and send the same
+   * `nextCursor` again. The auto-paginating walk over this route does that for
+   * you and raises `StreamHeldBackError` when the Server holds the stream
+   * back too long. A 503 `STREAM_WATERMARK_UNAVAILABLE` served no page: retry
+   * the same request.
+   */
+  exportAuditVault(params?: AuditVaultExportParams, options?: RequestOptions): Promise<AuditVaultExportPage> {
+    return this.http.get<AuditVaultExportPage>('/v1/audit-vault/export', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * Auto-paginating walk over {@link exportAuditVault}: yields each entry. On a
+   * held-back page (`heldBack: true`, possibly empty) it waits
+   * `retryAfterSeconds` and resends the same cursor rather than ending the
+   * walk, and throws `StreamHeldBackError` carrying the cursor to resume
+   * from when the Server asks for more than 300 seconds or holds the stream
+   * back 20 pages in a row.
+   */
+  exportAuditVaultAll(
+    params?: Omit<AuditVaultExportParams, 'cursor'>,
+    options?: RequestOptions & AutoPaginateOptions,
+  ): AsyncGenerator<Record<string, unknown>, void, undefined> {
+    return this.http.paginate<Record<string, unknown>>('/v1/audit-vault/export', params, options);
+  }
+
+  /**
+   * Export one org's schema-registry chain, paginated: the `SCHEMA_REGISTERED`
+   * and `SCHEMA_IMPORTED` Signed Statements its registrations wrote and the
+   * `SCHEMA_DIGEST_MISMATCH` entries for a federation import the Server
+   * refused. `serverWide: true` exports the chain of registrations that have no
+   * owning org instead. Platform keys name `orgId` (or `serverWide`); admin
+   * keys may omit it. A Record's `exportMetadata.schemaRef` names the entry
+   * that registered its schema.
+   */
+  exportSchemaChain(params?: SchemaChainExportParams, options?: RequestOptions): Promise<SchemaChainExport> {
+    return this.http.get<SchemaChainExport>('/v1/audit-vault/schema-chain/export', params as Record<string, unknown>, options);
   }
 
   /**

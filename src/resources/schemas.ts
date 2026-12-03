@@ -23,6 +23,9 @@ import type {
   SchemaRulesResult,
   SchemaLifecycleResult,
   ListSchemasParams,
+  SchemaManifestOptions,
+  SchemaVersionScopeOptions,
+  SchemaVersionLifecycleResult,
 } from '../types.js';
 
 /**
@@ -36,6 +39,19 @@ function scope(options?: SchemaScopeOptions): {
   if (!options) return { request: undefined, params: undefined };
   const { publisher, ...request } = options;
   return { request, params: publisher === undefined ? undefined : { publisher } };
+}
+
+/** Like {@link scope}, with the `orgId` a platform key names. */
+function versionScope(options?: SchemaVersionScopeOptions): {
+  request: RequestOptions | undefined;
+  params: Record<string, unknown> | undefined;
+} {
+  if (!options) return { request: undefined, params: undefined };
+  const { publisher, orgId, ...request } = options;
+  const params: Record<string, unknown> = {};
+  if (publisher !== undefined) params.publisher = publisher;
+  if (orgId !== undefined) params.orgId = orgId;
+  return { request, params: Object.keys(params).length ? params : undefined };
 }
 
 export class SchemasResource {
@@ -88,11 +104,17 @@ export class SchemasResource {
 
   /**
    * Get the publisher's signed manifest for a Type: the exact bytes a peer
-   * imports, with the `manifestDigest` federation compares schemas by.
+   * imports, with the `manifestDigest` federation compares schemas by. Pass
+   * `version` to export that registered version rather than the latest.
    */
-  getManifest(type: RecordType, options?: SchemaScopeOptions): Promise<SchemaManifestExport> {
-    const { request, params } = scope(options);
-    return this.http.get<SchemaManifestExport>(path`/v1/schemas/${type}/manifest`, params, request);
+  getManifest(type: RecordType, options?: SchemaManifestOptions): Promise<SchemaManifestExport> {
+    const { version, ...rest } = options ?? {};
+    const { request, params } = scope(rest);
+    return this.http.get<SchemaManifestExport>(
+      path`/v1/schemas/${type}/manifest`,
+      version === undefined ? params : { ...params, version },
+      request,
+    );
   }
 
   /** Get the meta-schema describing constraints and limits for custom schema authoring. */
@@ -168,6 +190,25 @@ export class SchemasResource {
   enable(type: RecordType, options?: SchemaScopeOptions): Promise<SchemaLifecycleResult> {
     const { request, params } = scope(options);
     return this.http.patch<SchemaLifecycleResult>(path`/v1/schemas/${type}/enable`, {}, request, params);
+  }
+
+  /**
+   * Retire one version of a Type, leaving its other versions as they are. A
+   * create that pins the version (`contractVersion`) is refused; one that
+   * omits it binds the highest ACTIVE version. Records already created under
+   * it are unaffected. The retirement outlasts a type-level `disable()` and
+   * `enable()`: only {@link enableVersion} ends it. Pin `publisher` on a type
+   * two publishers offer; platform keys name the owning org with `orgId`.
+   */
+  disableVersion(type: RecordType, version: number, options?: SchemaVersionScopeOptions): Promise<SchemaVersionLifecycleResult> {
+    const { request, params } = versionScope(options);
+    return this.http.patch<SchemaVersionLifecycleResult>(path`/v1/schemas/${type}/versions/${version}/disable`, {}, request, params);
+  }
+
+  /** End the retirement {@link disableVersion} made, so creates may pin the version again. */
+  enableVersion(type: RecordType, version: number, options?: SchemaVersionScopeOptions): Promise<SchemaVersionLifecycleResult> {
+    const { request, params } = versionScope(options);
+    return this.http.patch<SchemaVersionLifecycleResult>(path`/v1/schemas/${type}/versions/${version}/enable`, {}, request, params);
   }
 
   /**

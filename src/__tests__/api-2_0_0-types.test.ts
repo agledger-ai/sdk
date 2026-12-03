@@ -64,7 +64,7 @@ import type {
   SystemHealth,
   VaultSigningKeyList,
   Listing,
-  ScopeProfileInfo,
+  ScopeProfileList,
   TrustedIssuer,
   UpdateApiKeyParams,
   UpdateTrustedIssuerParams,
@@ -209,7 +209,7 @@ describe('vault key trust and anchors', () => {
     expectTypeOf<'missing_or_hidden'>().toExtend<NonNullable<VaultAnchorVerifyRow['outcome']>>();
     expectTypeOf<VaultAnchorReconcileFinding['finding']>().toEqualTypeOf<'rewound' | 'missing_locally' | 'fork'>();
     expectTypeOf<VaultAnchorReconcileResult['status']>().toEqualTypeOf<
-      'disabled' | 'ok' | 'incomplete' | 'acknowledged' | 'findings'
+      'disabled' | 'ok' | 'incomplete' | 'acknowledged' | 'findings' | 'anchors_missing'
     >();
     expectTypeOf<'acknowledgement_check'>().toExtend<VaultRewindState['source']>();
     expectTypeOf<VaultRewindStatus['openFindings']>().not.toEqualTypeOf<undefined>();
@@ -277,7 +277,7 @@ describe('admin, auth, health, schemas and events', () => {
     expectTypeOf<VaultSigningKeyList['signer']['backend']>().toExtend<string>();
     expectTypeOf<VaultSigningKeyList>().not.toHaveProperty('hasMore');
     expectTypeOf<Listing<string>>().not.toHaveProperty('hasMore');
-    expectTypeOf<Awaited<ReturnType<AgledgerClient['discovery']['getScopeProfiles']>>>().toEqualTypeOf<Listing<ScopeProfileInfo>>();
+    expectTypeOf<Awaited<ReturnType<AgledgerClient['discovery']['getScopeProfiles']>>>().toEqualTypeOf<ScopeProfileList>();
     expectTypeOf<Awaited<ReturnType<AgledgerClient['admin']['listRateLimitExemptions']>>>().toEqualTypeOf<Listing<string>>();
     expectTypeOf<Awaited<ReturnType<AgledgerClient['admin']['vault']['anchors']['list']>>>().toEqualTypeOf<Listing<VaultAnchor>>();
     expectTypeOf<NonNullable<SystemHealth['connectedVersions']>[number]['connections']>().toEqualTypeOf<

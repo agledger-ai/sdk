@@ -72,7 +72,7 @@ describe('v1.6.0: org-reads', () => {
   it('a leaf names its Merkle position and the key that read it', () => {
     expectTypeOf<OrgAdminRead['leafIndex']>().toEqualTypeOf<number>();
     expectTypeOf<OrgAdminRead['leafHash']>().toEqualTypeOf<string>();
-    expectTypeOf<OrgAdminRead['callerKeyId']>().toEqualTypeOf<string>();
+    expectTypeOf<OrgAdminRead['callerKeyId']>().toEqualTypeOf<string | null>();
     expectTypeOf<OrgAdminRead['exportBatchId']>().toEqualTypeOf<string | null>();
   });
 });

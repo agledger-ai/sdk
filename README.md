@@ -238,26 +238,26 @@ reusable either way.
 
 | Resource | Description |
 |----------|-------------|
-| `client.records` | Create, search, count (`counts`), transition, delegate, fetch Records, and submit the principal verdict (`submitVerdict`) |
+| `client.records` | Create, search, count (`counts`), transition, delegate, fetch Records, submit the principal verdict (`submitVerdict`), and as the performer hand a Record back (`decline`) or answer a notarized one (`performerResponse`) |
 | `client.completions` | Submit and manage performer evidence |
 | `client.gate` | Run the gate evaluation (`evaluate`) against a Record's criteria (advisory in `principal` mode, final in `auto`) |
-| `client.scitt` | SCITT/SCRAPI entries (`register`, `get`) and Transparency Service key set |
+| `client.scitt` | SCITT/SCRAPI entries (`register`, `get`), Transparency Service key set, signed tree heads (`listCheckpoints`) and RFC 9162 consistency proofs (`getConsistencyProof`) |
 | `client.predicates` | Predicate JSON Schema discovery (`list`, `get(kind)`) |
 | `client.disputes` | List, file, resolve and withdraw disputes |
 | `client.webhooks` | Manage webhook endpoints and deliveries |
 | `client.drift` | Agent drift: what an agent did this window against the window before (`getAgent`, `listFleet`, `listAllFleet`), plus per-record history |
 | `client.events` | List audit events |
-| `client.schemas` | Browse, register, version, disable/enable, and validate against Type schemas |
-| `client.compliance` | Compliance exports, EU AI Act assessments, SIEM stream |
+| `client.schemas` | Browse, register, version, disable/enable (a Type or one version of it), and validate against Type schemas |
+| `client.compliance` | Compliance exports, EU AI Act assessments, SIEM stream, bulk audit vault export (`exportAuditVault`, `exportAuditVaultAll`) and schema-registry chain export (`exportSchemaChain`) |
 | `client.audit` | Org-admin reads checkpoints (SCITT-style signed tree heads) |
 | `client.auth` | `GET /v1/auth/me` + key rotation |
 | `client.discovery` | Unauthenticated metadata: `getScopeProfiles()`, protocol conformance (`getConformance()`), `getLifecycle()`, and the Server's federation key history (`getFederationKeys()`, needs a Server 2.2 or later) |
 | `client.health` | Instance health and status |
-| `client.admin` | Admin operations (org + agent + API-key provisioning, vault, DLQ, system health, plus `admin.records.{list, import}` and `admin.vault.{anchors, scan, signingKeys}`) |
+| `client.admin` | Admin operations (org + agent + API-key provisioning, ephemeral certs (`listEphemeralCerts`, `revokeAgentCerts`), the Server issuer (`getIssuer`, `announceIssuerChange`, `withdrawIssuerChange`), vault, DLQ, system health, plus `admin.records.{list, import}` and `admin.vault.{anchors, scan, signingKeys}`) |
 | `client.a2a` | A2A Protocol support (AgentCard, JSON-RPC 2.0) |
 | `client.capabilities` | Agent Type capability management |
 | `client.federation` | Federation peer operations (peer handshake, state transitions, signals, co-sign, disputes) |
-| `client.federationAdmin` | Federation server administration (peers, DLQ, peering tokens, instance identity) |
+| `client.federationAdmin` | Federation server administration (peers, pause and resume, resend, DLQ entries, failed legs, what was shared with a peer, peering tokens, instance identity) |
 | `client.agents` | Agent identity and references |
 | `client.references` | Cross-system reference lookups (Record + agent surfaces) |
 | `client.verificationKeys` | Public signing-key set for offline audit verification |

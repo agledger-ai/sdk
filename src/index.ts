@@ -439,6 +439,60 @@ export type {
 
   // Federation: Peer Sync
 
+  // Performer decline and response, federation operations, certificates, issuer
+  PerformerResponseKind,
+  RecordPerformerResponse,
+  RecordPerformerDecline,
+  RecordSchemaBinding,
+  AuditEntryContentBinding,
+  ScopeImplication,
+  ScopeProfileList,
+  EphemeralCertRevocationReason,
+  CheckpointCoverage,
+  CheckpointEvidence,
+  SchemaChainExportParams,
+  SchemaChainExport,
+  AuditVaultExportPage,
+  FederationPeerInboundKind,
+  FederationLegReason,
+  FederationDlqState,
+  FederationDlqEntryDetail,
+  RecoverFederationDlqParams,
+  RecoverFederationDlqResult,
+  DiscardFederationDlqResult,
+  FederationOperatorReasonParams,
+  FederationFailedLeg,
+  ListFederationLegsParams,
+  FederationPeerLeg,
+  ListFederationPeerRecordsParams,
+  ResendToPeerParams,
+  FederationResendBasis,
+  FederationResendOutcome,
+  FederationResendSkipReason,
+  FederationResendItem,
+  FederationResendEntitledSource,
+  ResendToPeerResult,
+  EphemeralCertStatus,
+  AdminEphemeralCert,
+  ListEphemeralCertsParams,
+  RevokeAgentCertsResult,
+  ServerIssuerState,
+  ServerIssuer,
+  AnnounceIssuerChangeParams,
+  AnnounceIssuerChangeResult,
+  WithdrawIssuerChangeParams,
+  WithdrawIssuerChangeResult,
+  ScittSignedHead,
+  ListScittCheckpointsParams,
+  ScittConsistencyProofParams,
+  ScittConsistencyProof,
+  SchemaVersionScopeOptions,
+  SchemaVersionLifecycleResult,
+  SchemaManifestOptions,
+  BackupStatus,
+  BackupSource,
+  BackupHealth,
+
   // Errors
   ApiErrorResponse,
   ValidationErrorDetail,
@@ -461,10 +515,11 @@ export {
   SignatureVerificationError,
   SignatureAlgorithmUnavailableError,
   PaginationLimitError,
+  StreamHeldBackError,
 } from './errors.js';
 
 // Scopes
-export { Scopes, ScopeProfiles } from './scopes.js';
+export { Scopes, ScopeProfiles, ScopeImplications } from './scopes.js';
 export type { Scope, ScopeProfile, ScopeProfileName } from './scopes.js';
 
 // Record State Machine

@@ -124,10 +124,11 @@ export interface RequestOptions {
    * RFC 8693 delegation token (the token-exchange result your IdP issued) for
    * work done on behalf of a person or another party. Sent as the
    * `AGLedger-On-Behalf-Of` header beside your own credential, never instead
-   * of it. Accepted on record create, transition and verdict, completion
-   * submit, and A2A; the Server validates it against a trusted issuer whose
-   * `appliesTo` is `principal` or `any` and seals the delegation into the
-   * signed chain entry.
+   * of it. Accepted on Record create, bulk create, update, transitions, verdict,
+   * references, completion submit, disputes, compliance filings, and A2A; any
+   * other call throws `ConfigurationError` before it is sent. The Server
+   * validates it against a trusted issuer whose `appliesTo` is `principal` or
+   * `any` and seals the delegation into the signed chain entry.
    */
   onBehalfOf?: string;
   /** Custom headers to merge with defaults for this request. */
@@ -651,6 +652,16 @@ export interface SchemaPreviewResult {
    * `compiled.compatibilityCheck` is null.
    */
   unchanged?: boolean;
+  /**
+   * Present when the schema is incompatible with a registered version under the
+   * type's compatibility mode: the version it conflicts with and that mode.
+   */
+  incompatibleWith?: {
+    compatibilityMode?: SchemaCompatibilityMode;
+    status?: 'ACTIVE' | 'DISABLED';
+    version?: number;
+    versionsInScope?: number;
+  };
   nextSteps?: NextStep[];
 }
 
@@ -722,6 +733,10 @@ export interface SchemaDiffChange {
   path: string;
   type: string;
   breaking: boolean;
+  /** True when a Record written under the older version fails the newer one. */
+  breaksBackward?: boolean;
+  /** True when a Record written under the newer version fails the older one. */
+  breaksForward?: boolean;
   detail: string;
 }
 
@@ -908,6 +923,12 @@ export interface SchemaVersionDetail {
   category: string | null;
   compatibilityMode?: SchemaCompatibilityMode;
   status: SchemaVersionStatus;
+  /**
+   * True when this one version was retired with `schemas.disableVersion()`. It
+   * stays retired through a type-level disable and enable; only
+   * `schemas.enableVersion()` ends it.
+   */
+  versionDisabled?: boolean;
   /** Publisher label that owns this row (`local` for locally registered types). */
   publisher?: string;
   /** SHA-256 digest of the JCS-canonicalized manifest; peers verify schema equality by digest. */
@@ -1124,6 +1145,16 @@ export interface RecordRow {
   orgId: string;
   /** Agent assigned as performer, or null if unassigned. */
   performerAgentId: string | null;
+  /**
+   * The performer's latest answer to a notarized Record (`records.performerResponse()`),
+   * or null while it has given none.
+   */
+  performerResponse?: RecordPerformerResponse | null;
+  /**
+   * Set when the performer handed the Record back (`records.decline()`): the
+   * status it was declined from, the reason and the instant. Null otherwise.
+   */
+  performerDecline?: RecordPerformerDecline | null;
   /** Agent ID of the principal. */
   principalAgentId: string;
   /**
@@ -1428,6 +1459,31 @@ export type RecordCompactPage = Omit<Page<RecordRowCompact>, 'nextSteps'> & {
   nextSteps?: NextStepCompact[];
 };
 
+/** What a performer answers to a notarized Record. */
+export type PerformerResponseKind = 'ACKNOWLEDGED' | 'CONTESTED';
+
+/** The performer's latest answer to a notarized Record. */
+export interface RecordPerformerResponse {
+  response: PerformerResponseKind;
+  statement: string | null;
+  respondedAt: string;
+}
+
+/** A performer's hand-back of a Record, as the Record reads it. */
+export interface RecordPerformerDecline {
+  /** The status the Record held when the performer declined it. */
+  declinedFrom: RecordStatus;
+  reason: string | null;
+  declinedAt: string;
+}
+
+/**
+ * Whether a Record's signed `schemaRef` matches the registration it names:
+ * `verified`, `not_signed` (the chain carries no `schemaRef`), `not_checked`,
+ * or `schema_ref_drift` (the registration no longer matches what was signed).
+ */
+export type RecordSchemaBinding = 'not_checked' | 'not_signed' | 'schema_ref_drift' | 'verified';
+
 /** Tamper-evidence result attached to a Record read with `?integrity=true`. */
 export interface RecordIntegrity {
   /**
@@ -1457,6 +1513,14 @@ export interface RecordIntegrity {
    * treating a clean `verified` as covering the field you care about.
    */
   comparedFields: string[];
+  /**
+   * How many chain entries that carry a content row (an AI impact assessment or
+   * a compliance record) are bound to it by a signed content hash
+   * (`verified`), and how many are not (`unbound`).
+   */
+  contentBinding: { verified: number; unbound: number };
+  /** Whether the Record's signed `schemaRef` still matches the registration it names. */
+  schemaBinding: RecordSchemaBinding;
 }
 
 /**
@@ -1874,6 +1938,12 @@ export interface RecordFilterParams {
   updatedBefore?: string;
   gateMode?: GateMode;
   operatingMode?: OperatingMode;
+  /**
+   * Records this Server has sent to the peer with this hub id: a federation leg
+   * to it exists in any delivery state. A hub id that names no peer and no leg
+   * is a 400.
+   */
+  sharedWithPeer?: string;
   /** Filter to Records with (true) or without (false) an open dispute. */
   hasDispute?: boolean;
   disputeStatus?: DisputeStatus;
@@ -2383,6 +2453,7 @@ export interface DisputeAutoReadjudication {
     | 'type_not_resolved'
     | 'principal_mode_no_readjudication'
     | 'type_has_no_rules'
+    | 'accept_no_readjudication'
     | null;
   /** Present with `reason: 'outside_expanded_band'`: the gate rules that failed the re-check, the same list its `DISPUTE_STATE_CHANGE` chain entry signs. */
   failingRuleIds?: string[];
@@ -2477,6 +2548,9 @@ export type WebhookEventType =
   | 'record.proposal_rejected'
   | 'record.delegated'
   | 'record.revision_requested'
+  // Performer hands work back, or answers a notarized record
+  | 'record.declined'
+  | 'record.performer_responded'
   // Cascading gate
   | 'cascading.gate.complete'
   // EU AI Act compliance filings
@@ -2502,6 +2576,7 @@ export type WebhookEventType =
   | 'record.federation_cancelled'
   | 'record.federation_expired'
   | 'record.federation_proposal_rejected'
+  | 'record.federation_declined'
   // Entity references
   | 'record.reference_added'
   | 'agent.reference_added'
@@ -2529,6 +2604,8 @@ export interface Webhook {
   isActive: boolean;
   /** Whether deliveries are paused. */
   isPaused: boolean;
+  /** True when the agent or org that owns the subscription was deactivated, which stops its deliveries. */
+  ownerDeactivated?: boolean;
   format: 'standard' | 'cloudevents';
   /**
    * Delivery signing scheme. `hmac` (shared secret, default) or `ed25519`
@@ -2843,11 +2920,13 @@ export type EventType =
   | 'record.completion_submitted'
   | 'record.compliance_attestation_filed'
   | 'record.created'
+  | 'record.declined'
   | 'record.delegated'
   | 'record.expired'
   | 'record.failed'
   | 'record.federation_activated'
   | 'record.federation_cancelled'
+  | 'record.federation_declined'
   | 'record.federation_expired'
   | 'record.federation_failed'
   | 'record.federation_fulfilled'
@@ -2857,6 +2936,7 @@ export type EventType =
   | 'record.fulfilled'
   | 'record.gate_complete'
   | 'record.gate_held'
+  | 'record.performer_responded'
   | 'record.proposal_accepted'
   | 'record.proposal_rejected'
   | 'record.proposed'
@@ -3157,8 +3237,22 @@ export interface AuditExportEntry {
      * at unprotected label 396.
      */
     receipt?: string;
+    /** Whether the content row this entry signs a hash of still matches it. */
+    contentBinding?: AuditEntryContentBinding;
+    /** Whether this entry's signed `schemaRef` still matches the registration it names. */
+    schemaBinding?: RecordSchemaBinding;
   };
 }
+
+/** Per-entry content binding on an audit export (`unbound`: the entry signs no content hash). */
+export type AuditEntryContentBinding =
+  | 'content_field_drift'
+  | 'content_hash_mismatch'
+  | 'content_row_missing'
+  | 'content_row_record_mismatch'
+  | 'not_checked'
+  | 'unbound'
+  | 'verified';
 
 /**
  * Per-entry signature coverage discriminator surfaced on the export envelope.
@@ -3300,7 +3394,22 @@ export type AuditChainIntegrityReasonCode =
    * not verify as a set, so every offline verifier fails the export. A vault
    * scan's `keyRegistry` block names each finding and its remedy.
    */
-  | 'signing_key_material_invalid';
+  | 'signing_key_material_invalid'
+  /**
+   * Content-binding failures: an entry that signs a content hash for a row (an
+   * AI impact assessment or compliance record) whose row is gone
+   * (`content_row_missing`), has no signed entry (`content_row_unsigned`),
+   * belongs to another Record (`content_row_record_mismatch`), hashes
+   * differently (`content_hash_mismatch`) or differs in the fields
+   * `driftFields` names (`content_field_drift`); and a signed `schemaRef` the
+   * registration no longer matches (`schema_ref_drift`).
+   */
+  | 'content_field_drift'
+  | 'content_hash_mismatch'
+  | 'content_row_missing'
+  | 'content_row_record_mismatch'
+  | 'content_row_unsigned'
+  | 'schema_ref_drift';
 
 /** Specific failure mode inside `chainIntegrityDetail`. */
 export type AuditChainFailure = AuditChainFailureCode | null;
@@ -3337,7 +3446,22 @@ export type AuditChainFailureCode =
   | 'signing_key_unanchored'
   | 'unsupported_algorithm'
   /** See {@link AuditChainIntegrityReasonCode}. */
-  | 'signing_key_distrusted';
+  | 'signing_key_distrusted'
+  /**
+   * Content-binding failures: an entry that signs a content hash for a row (an
+   * AI impact assessment or compliance record) whose row is gone
+   * (`content_row_missing`), has no signed entry (`content_row_unsigned`),
+   * belongs to another Record (`content_row_record_mismatch`), hashes
+   * differently (`content_hash_mismatch`) or differs in the fields
+   * `driftFields` names (`content_field_drift`); and a signed `schemaRef` the
+   * registration no longer matches (`schema_ref_drift`).
+   */
+  | 'content_field_drift'
+  | 'content_hash_mismatch'
+  | 'content_row_missing'
+  | 'content_row_record_mismatch'
+  | 'content_row_unsigned'
+  | 'schema_ref_drift';
 
 export interface AuditChainIntegrityDetail {
   brokenAtPosition: number | null;
@@ -3347,6 +3471,18 @@ export interface AuditChainIntegrityDetail {
   expectedPayloadHash: string | null;
   actualPayloadHash: string | null;
   failure: AuditChainFailure;
+  /** On a content-binding failure: the row's id, or null when the row is missing. */
+  contentRowId?: string | null;
+  /** On a content-binding failure: which kind of content row the entry names. */
+  contentRowKind?: 'ai_impact_assessment' | 'compliance_record';
+  /** On a content-binding failure: the Record the content row belongs to. */
+  contentRowRecordId?: string;
+  /** On `content_field_drift`: the fields of the row that differ from the signed content. */
+  driftFields?: string[];
+  /** On a content-binding failure: the content hash the entry signs. */
+  signedContentHash?: string;
+  /** On a content-binding failure: the hash the stored row hashes to, null when none is stored. */
+  storedContentHash?: string | null;
 }
 
 /** Audit export envelope returned by GET /v1/records/{id}/audit-export. */
@@ -3390,6 +3526,10 @@ export interface RecordAuditExport {
     chainIntegrityDetail?: AuditChainIntegrityDetail | null;
     signatureCoverage?: AuditSignatureCoverage;
     integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
+    /** Whether the Record's signed `schemaRef` still matches the registration it names. */
+    schemaBinding?: RecordSchemaBinding;
+    /** The signed checkpoint and external anchor covering this chain, and how much of the chain they cover. */
+    checkpointEvidence?: CheckpointEvidence;
     /** `2.0` since the COSE_Sign1 cutover. */
     exportFormatVersion: string;
     /** `RFC8949-CDE`: deterministic CBOR per RFC 8949 §4.2.1. */
@@ -3638,8 +3778,13 @@ export interface OrgAdminRead {
   /** sha256 hex of the row's COSE_Sign1 bytes: the leaf the checkpoints cover. */
   leafHash: string;
   recordId: string;
-  /** API key that performed the read. */
-  callerKeyId: string;
+  /**
+   * API key that performed the read. Null when the caller authenticated with an
+   * OIDC bearer, which has no key: {@link callerOidc} names it then.
+   */
+  callerKeyId: string | null;
+  /** The OIDC identity that performed the read, null for an API-key caller. */
+  callerOidc?: { iss: string; sub: string } | null;
   filterApplied: string;
   /** `interactive`, `scheduled-job`, or `export-batch:<uuid>`. */
   readContext: string;
@@ -3697,6 +3842,8 @@ export interface ScittConfiguration {
   registration_endpoint: string;
   resolution_endpoint: string;
   checkpoint_endpoint?: string;
+  checkpoints_endpoint?: string;
+  consistency_proof_endpoint?: string;
   jwks_uri: string;
   supported_signature_algorithms: string[];
   supported_registration_policies: string[];
@@ -3863,6 +4010,22 @@ export interface AccountProfile {
   authType?: 'api_key' | 'ephemeral_cert' | 'oidc';
   /** Present (non-null) only for `ephemeral_cert` sessions: the bound short-lived signing cert. */
   cert?: { id: string; thumbprint: string; expiresAt: string } | null;
+  /**
+   * Scopes the key holds that the Server's scope implications add to `scopes`
+   * (a scope that implies others grants them). Absent on a session that holds
+   * none.
+   */
+  impliedScopes?: string[];
+  /**
+   * Present (non-null) only for `oidc` sessions: where the bearer is taken (the
+   * admin path prefixes and the other routes) and the scopes it holds that no
+   * route it is taken on requires.
+   */
+  oidcBearer?: {
+    adminPrefixes: string[];
+    routes: Array<{ method: string; path: string }>;
+    unusableScopes: string[];
+  } | null;
   /** Present (non-null) for OIDC-bound sessions: the upstream IdP identity that minted the credential. */
   oidc?: {
     iss: string;
@@ -3985,6 +4148,8 @@ export interface ConformanceResponse {
      */
     agentDrift?: boolean;
     webhookDelivery?: boolean;
+    /** `GET /v1/scitt/consistency-proof`: RFC 9162 consistency proofs between two tree sizes of the per-org SCITT log. */
+    scittConsistencyProofs?: boolean;
     a2aProtocol?: boolean;
     encryptedMode?: boolean;
     euAiActCompliance?: boolean;
@@ -4563,6 +4728,8 @@ export interface WebhookHealthEntry {
   lastFailureAt: string | null;
   circuitOpenedAt: string | null;
   createdAt: string;
+  /** True when the owning agent or org was deactivated; its deliveries stop. */
+  ownerDeactivated?: boolean;
   /** `provisioning` while a provisioning-directory declaration reconciles this subscription. */
   managedBy?: 'provisioning' | null;
 }
@@ -4580,6 +4747,8 @@ export interface WebhookDlqEntry {
   errorMessage: string;
   attempts: number;
   createdAt: string;
+  /** True when the subscription's owner was deactivated. */
+  ownerDeactivated?: boolean;
 }
 
 /** A dead-lettered delivery across the install (`GET /v1/admin/webhook-dlq`). */
@@ -4598,6 +4767,8 @@ export interface AdminWebhookDlqEntry {
    * entry is then refused; discard it with `admin.discardDlq()`.
    */
   subscriptionActive?: boolean;
+  /** True when the subscription's owner was deactivated; a retry is skipped. */
+  ownerDeactivated?: boolean;
 }
 
 /** Result of retrying one dead-letter entry. */
@@ -4615,6 +4786,8 @@ export interface DlqRetryAllResult {
    * be delivered; discard each with `admin.discardDlq()`.
    */
   skippedInactive?: number;
+  /** Entries left in place because the subscription's owner was deactivated. */
+  skippedOwnerDeactivated?: number;
   nextSteps?: NextStep[];
 }
 
@@ -4672,6 +4845,8 @@ export interface ConnectedVersion {
 
 /** Response of `GET /v1/admin/system-health`. */
 export interface SystemHealth {
+  /** The newest database backup. */
+  backup?: BackupHealth;
   /**
    * `degraded` when the database cannot serve, or when anything is dead-lettered
    * (a dead-letter job queue holding work, or rows in the webhook dead-letter
@@ -4785,6 +4960,8 @@ export interface DeactivateResult {
   accountType: string;
   /** Number of API keys revoked alongside the account. */
   keysRevoked: number;
+  /** Number of live ephemeral certs revoked alongside the account. */
+  certsRevoked?: number;
   nextSteps?: NextStep[];
 }
 
@@ -4997,6 +5174,7 @@ export interface SupportBundle {
   health?: {
     status?: 'healthy' | 'degraded' | (string & {});
     degradedReasons?: string[];
+    backup?: BackupHealth;
     uptime?: number;
     database?: {
       status?: 'healthy' | 'degraded' | 'outage' | (string & {});
@@ -5036,6 +5214,17 @@ export interface SupportBundle {
 export interface LicenseInstanceInfo {
   instanceId: string;
   nextSteps?: NextStep[];
+}
+
+/** One entry of {@link ScopeProfileList.scopeImplications}: holding `scope` also grants `implies`. */
+export interface ScopeImplication {
+  scope: string;
+  implies: string[];
+}
+
+/** Response of `GET /v1/scope-profiles`: the profiles and the implications between scopes. */
+export interface ScopeProfileList extends Listing<ScopeProfileInfo> {
+  scopeImplications: ScopeImplication[];
 }
 
 /** One entry in the scope-profiles discovery response. */
@@ -5568,6 +5757,10 @@ export interface PeerHandshakeResult {
 export interface ListFederationDlqParams {
   limit?: number;
   cursor?: string;
+  /** Only the dead letters bound for this peer. */
+  peerHubId?: string;
+  /** Only the dead letters about this record. */
+  recordId?: string;
 }
 
 /** A failed outbound federation message in the dead-letter queue. */
@@ -6041,6 +6234,12 @@ export interface VaultAnchorReconcileFinding {
    * acknowledged findings.
    */
   signedForIssuer?: string | null;
+  /**
+   * Present when the finding is about an org's SCITT log rather than a chain:
+   * `recordId` is then the key the log is recorded under, and the positions are
+   * tree sizes.
+   */
+  scittOrgId?: string;
 }
 
 /** An anchor key hidden behind a delete marker, in {@link VaultAnchorReconcileResult.hiddenAnchors}. */
@@ -6073,10 +6272,13 @@ export interface VaultAnchorReconcileResult {
    * everything or could not tell whether an acknowledgement covers some
    * evidence (`truncatedReason` says which). `acknowledged`: there are
    * findings and an acknowledgement covers every one, so writes are not
-   * refused. `findings`: at least one finding no acknowledgement covers, and
+   * refused. `anchors_missing`: no anchored position is past this database, and
+   * anchors this Server recorded as written are gone from the bucket
+   * (`missingInBucket`); writes are not refused, since the database holds those
+   * positions. `findings`: at least one finding no acknowledgement covers, and
    * chain writes are now refused.
    */
-  status: 'disabled' | 'ok' | 'incomplete' | 'acknowledged' | 'findings';
+  status: 'disabled' | 'ok' | 'incomplete' | 'acknowledged' | 'findings' | 'anchors_missing';
   /** Objects read under this Server's anchor prefix. */
   scannedKeys: number;
   recordsInBucket: number;
@@ -6092,6 +6294,26 @@ export interface VaultAnchorReconcileResult {
   forked?: number;
   /** Findings of any kind an acknowledged rewind covers. They do not refuse writes. */
   acknowledged?: number;
+  /**
+   * Anchors this Server recorded as written whose key the bucket holds no
+   * version of (deleted outright). Does not refuse writes. A hidden anchor is
+   * counted under `hidden`, not here.
+   */
+  missingInBucket?: number;
+  /** Each anchor counted under `missingInBucket`, at most 100, vault checkpoints first. */
+  missingAnchors?: Array<{ recordId: string; chainPosition: number; landedAt: string; scittOrgId?: string }>;
+  /** The SCITT tree head anchors on their own; every count here is also in the totals above. */
+  scitt?: {
+    scannedKeys: number;
+    logsInBucket: number;
+    rewound: number;
+    missingLocally: number;
+    forked: number;
+    acknowledged: number;
+    hidden: number;
+    unverified: number;
+    missingInBucket: number;
+  };
   unverified: number;
   findings: VaultAnchorReconcileFinding[];
   /** True when the walk stopped on its key cap or its time budget. */
@@ -6181,6 +6403,7 @@ export interface VaultAnchorVerifyRow {
     | 's3_error'
     | 'no_checkpoint'
     | 'anchoring_disabled'
+    | 'deleted'
     | (string & {});
   /** Human-readable expansion of {@link outcome}. */
   detail?: string;
@@ -6878,7 +7101,7 @@ export interface VerificationKeysResponse {
  * The peer statuses a status FILTER accepts, closed on purpose. See
  * {@link RecordStatusFilter} for why the filter and the response type differ.
  */
-export type FederationPeerStatusFilter = 'active' | 'revoked';
+export type FederationPeerStatusFilter = 'active' | 'paused' | 'revoked';
 
 export type FederationPeerStatus = FederationPeerStatusFilter | (string & {});
 
@@ -6914,6 +7137,16 @@ export interface FederationPeer {
   lastDeliveryAt?: string | null;
   /** Why the most recent delivery attempt failed, cleared on the next success. */
   lastDeliveryError?: string | null;
+  /** Outbound legs held for this peer while it is paused. */
+  heldLegs: number;
+  /** When an operator paused the peer; null while it is not paused. */
+  pausedAt: string | null;
+  /** Who paused the peer. */
+  pausedBy: { keyId: string; role: string; oidcIss?: string; oidcSub?: string } | null;
+  pauseReason: string | null;
+  /** When the peer last sent this Server a message. */
+  lastInboundAt: string | null;
+  lastInboundKind: FederationPeerInboundKind | null;
 }
 
 /** One federation signing key in {@link FederationKeyHistory}, with the window its statements sign. */
@@ -7225,7 +7458,23 @@ export interface EphemeralCert {
   expiresAt: string;
   signingKeyId: string;
   revokedAt: string | null;
+  /** Why the cert was revoked; null while it is not. */
+  revocationReason?: EphemeralCertRevocationReason | null;
 }
+
+/**
+ * Why an ephemeral cert was revoked: one cert (`cert_revoked`), every cert of
+ * an agent (`agent_certs_revoked`) or of a trusted issuer
+ * (`issuer_certs_revoked`), the account's deactivation (`account_deactivated`),
+ * a provisioning prune, or the retirement of the key that signed it.
+ */
+export type EphemeralCertRevocationReason =
+  | 'account_deactivated'
+  | 'agent_certs_revoked'
+  | 'cert_revoked'
+  | 'issuer_certs_revoked'
+  | 'provisioning_prune'
+  | 'signing_key_retired';
 
 /** Options for {@link AuthResource.rotateKey}. */
 export interface RotateKeyParams {
@@ -7359,6 +7608,8 @@ export interface OpsSummary {
        * registered but not yet shared to; an incident for one that has been.
        */
       neverDelivered: number;
+      /** Peers an operator paused with `federationAdmin.pausePeer()`; their legs are held, not failing. */
+      paused: number;
     };
     /**
      * Delivery state per leg (one Record, one peer, one kind), which the peer
@@ -7373,6 +7624,8 @@ export interface OpsSummary {
       failed: number;
       /** The earliest last attempt among retrying legs. Null when no leg is retrying. */
       oldestRetryingAt: string | null;
+      /** Legs held back because their peer is paused. */
+      held: number;
     };
   };
   vault: {
@@ -7402,6 +7655,16 @@ export interface OpsSummary {
        * the bucket. Null only before any process has booted against it.
        */
       instanceId: string | null;
+      /** SCITT logs whose head anchoring has stalled after `scittStallAfterFailures` failures. Null when it could not be read. */
+      scittStalledLogs: number | null;
+      scittLastFailureAt: string | null;
+      /** Consecutive failures after which a SCITT log reads as stalled. */
+      scittStallAfterFailures: number;
+      /** Checkpoints waiting for their anchor. Null when it could not be read. */
+      pendingAnchors: number | null;
+      oldestPendingAnchorAt: string | null;
+      /** The last error an anchor write hit, or null. */
+      lastAnchorError: string | null;
     };
     /**
      * Read-transparency checkpoint sweep posture. The sweep
@@ -7480,6 +7743,30 @@ export interface OpsSummary {
      * deliveries are cleared with `admin.discardDlq()`.
      */
     inactive: number;
+    /** Subscriptions whose owning agent or org was deactivated, which stops their deliveries. */
+    ownerDeactivated: number;
+  };
+  /** The newest database backup. */
+  backup: BackupHealth;
+  /**
+   * What still depends on a previous secret after an `API_KEY_SECRET` or
+   * webhook-key rotation. Counts are null when they could not be read.
+   */
+  secretRotation: {
+    previousApiKeySecretConfigured: boolean;
+    apiKeys: {
+      rotationStartedAt: string | null;
+      active: number | null;
+      rehashed: number | null;
+      seenSinceRotation: number | null;
+      notSeen: number | null;
+    };
+    webhookSecrets: {
+      underCurrentKey: number | null;
+      underPreviousKey: number | null;
+      undecryptable: number | null;
+      unchecked: number | null;
+    };
   };
   /**
    * Audit-log partition runway, one entry per monthly-partitioned table.
@@ -7569,4 +7856,506 @@ export interface PeerAgentsResponse {
 /** Parameters for withdrawing a dispute. Reason is optional context. */
 export interface WithdrawDisputeParams {
   reason?: string;
+}
+
+// Performer decline and response, federation operations, certificates, issuer
+
+/** Whether the newest signed checkpoint covers the tip of a chain (`CheckpointEvidence.coverage`). */
+export type CheckpointCoverage = 'chain_short_of_checkpoint' | 'no_checkpoint' | 'tip_covered' | 'tip_uncovered';
+
+/**
+ * The signed checkpoint and external anchor that cover a chain, as read at
+ * export time, and how far they reach. `coverage` says whether the chain's tip
+ * is inside the newest checkpoint; `uncoveredEntries` counts the entries after
+ * it.
+ */
+export type CheckpointEvidence = {
+  version: number;
+  chainKey: string;
+  evidenceReadAt: string;
+  anchorsJudgedThroughIat: number;
+  coverage: CheckpointCoverage;
+  lastEntryPosition: number | null;
+  coveredThroughPosition: number | null;
+  uncoveredFromPosition: number | null;
+  uncoveredEntries: number;
+  checkpoint: {
+    id: string;
+    chainPosition: number;
+    chainTipHash: string;
+    signingKeyId: string | null;
+    createdAt: string;
+    coseSign1: string;
+    coseSign1Sha256: string;
+    envelopeVerified: boolean;
+    envelopeFinding: string | null;
+  } | null;
+  anchor: {
+    instanceId: string | null;
+    chainPrefix: string | null;
+    objectKey: string | null;
+    documentVersion: number;
+    pending: boolean;
+    pendingSince: string | null;
+    pendingAttempts: number;
+  } | null;
+  /** Acknowledged chain rewinds whose findings this chain's coverage depends on. */
+  acknowledgedRewinds: Array<{
+    entryId: string;
+    chainPosition: number;
+    createdAt: string;
+    signingKeyId: string | null;
+    coseSign1: string;
+    coveredRanges: Array<{ lo: number; hi: number; finding: string }>;
+  }>;
+};
+
+/** Query of `compliance.exportSchemaChain()` (`GET /v1/audit-vault/schema-chain/export`). */
+export interface SchemaChainExportParams {
+  /**
+   * The org whose schema-registry chain to export. A platform key names one
+   * unless it sets `serverWide`; an admin key may omit it.
+   */
+  orgId?: string;
+  /** Export the chain of registrations that have no owning org (provisioning-directory and platform-scope types). */
+  serverWide?: boolean;
+  format?: 'json' | 'ndjson';
+  cursor?: string;
+  limit?: number;
+}
+
+/**
+ * One page of a schema-registry chain export: the `SCHEMA_REGISTERED` and
+ * `SCHEMA_IMPORTED` Signed Statements an org's registrations wrote, and the
+ * `SCHEMA_DIGEST_MISMATCH` entries recording a federation import the Server
+ * refused. Verify it offline with `@agledger/sdk/verify`. The entries are the
+ * same shape as a record export's, with no `recordId`.
+ */
+export interface SchemaChainExport {
+  data: Array<Record<string, unknown>>;
+  exportMetadata: Record<string, unknown>;
+  chainMetadata: {
+    chain: 'schema';
+    orgId?: string | null;
+    checkpointKey: string;
+    firstPosition?: number | null;
+    lastPosition?: number | null;
+    totalEntries: number;
+    expectedEntries?: number | null;
+    checkpointEvidence: CheckpointEvidence;
+    chainIntegrity?: boolean | null;
+    chainIntegrityReason?: string | null;
+    brokenAtPosition?: number | null;
+  };
+  verificationGuide: Record<string, unknown>;
+  total: number;
+  hasMore: boolean;
+  nextCursor?: string | null;
+}
+
+/**
+ * One page of `compliance.exportAuditVault()`. A page never serves an entry
+ * ordered after one a transaction still in flight could commit, so it can come
+ * back short or empty with `hasMore: true`; `heldBack` says that is why, and
+ * `retryAfterSeconds` how long to wait before sending `nextCursor` again.
+ */
+export interface AuditVaultExportPage {
+  data: Array<Record<string, unknown>>;
+  exportMetadata: Record<string, unknown>;
+  chainMetadata: Record<string, unknown>;
+  verificationGuide: Record<string, unknown>;
+  hasMore: boolean;
+  /** Where the page reached; null once `hasMore` is false. */
+  nextCursor: string | null;
+  /** True when the page stopped at the visibility ceiling with committed entries waiting above it. */
+  heldBack: boolean;
+  /** Whole seconds by which the page's ceiling stops short of now (0: it runs up to the present). */
+  holdbackSeconds: number;
+  /** On a held-back page: seconds to wait before resending `nextCursor`. Null otherwise. */
+  retryAfterSeconds: number | null;
+  [key: string]: unknown;
+}
+
+/** What `federationAdmin.listPeers()` and `getPeer()` read of the last message a peer sent. */
+export type FederationPeerInboundKind = 'co-sign-request' | 'dispute' | 'other' | 'signal' | 'state-transition';
+
+/** Why a federation leg failed for good (`FederationLeg.reason`). */
+export type FederationLegReason =
+  | 'co_sign_peer_terminal_reject'
+  | 'dlq_retention'
+  | 'operator_discarded'
+  | 'peer_holds_terminal'
+  | 'peer_inactive'
+  | 'peer_not_applied'
+  | 'peer_not_found'
+  | 'peer_terminal_reject'
+  | 'retry_exhausted'
+  | 'signal_expired'
+  | 'stale_dispatch'
+  | 'superseded'
+  | 'unrecorded';
+
+/** Where a federation outbound DLQ entry stands (`FederationDlqEntryDetail.state`). */
+export type FederationDlqState =
+  | 'abandoned'
+  | 'completed'
+  | 'discarded'
+  | 'recovered'
+  | 'requeued'
+  | 'superseded'
+  | 'waiting';
+
+/** One dead-lettered outbound job, read by id: the list row plus where it stands. */
+export interface FederationDlqEntryDetail extends FederationDlqEntry {
+  state: FederationDlqState;
+  /** When the entry was settled (recovered, discarded or completed). */
+  completedOn?: string;
+  nextSteps?: NextStep[];
+}
+
+/** Body of `federationAdmin.recoverDlq()`. */
+export interface RecoverFederationDlqParams {
+  limit?: number;
+  dryRun?: boolean;
+  /** Replay only the dead letters bound for this peer. */
+  peerHubId?: string;
+  /** Replay only the dead letters about this record. */
+  recordId?: string;
+}
+
+/** Result of `federationAdmin.recoverDlq()`. */
+export interface RecoverFederationDlqResult {
+  recovered: number;
+  inspected: number;
+  /** Entries a newer dispatch of the same leg replaced, so they were dropped rather than replayed. */
+  superseded: number;
+  dryRun: boolean;
+  nextSteps?: NextStep[];
+}
+
+/** Result of `federationAdmin.discardDlq()`. */
+export interface DiscardFederationDlqResult {
+  discarded: true;
+  entry: Omit<FederationDlqEntryDetail, 'nextSteps'>;
+  /** Whether the entry's body names a leg, so one was marked given up. */
+  namesLeg: boolean;
+  /** How many legs were given up with reason `operator_discarded`. */
+  legsMarked: number;
+  nextSteps?: NextStep[];
+}
+
+/** Body of `federationAdmin.discardDlq()` and `pausePeer()`: an optional reason (max 500 characters). */
+export interface FederationOperatorReasonParams {
+  reason?: string;
+}
+
+/** One outbound leg that did not reach its peer (`GET /federation/v1/admin/legs`). */
+export interface FederationFailedLeg {
+  legId: string;
+  recordId: string;
+  peerHubId: string;
+  kind: FederationLegKind;
+  /** What the leg carried (a status, a recommendation or a dispute action). */
+  carried?: string | null;
+  idempotencyKey?: string | null;
+  reason?: FederationLegReason | null;
+  abandoned: boolean;
+  abandonedAt?: string | null;
+  attempts: number;
+  lastAttemptedAt?: string | null;
+  lastError?: string | null;
+  lastErrorReason?: FederationLegErrorReason | null;
+  failedAt: string;
+  recordStatus: string;
+  /** The peer's status now: null when the peer row is gone. */
+  peerStatus?: FederationPeerStatusFilter | null;
+}
+
+/** Query of `federationAdmin.listLegs()`. */
+export interface ListFederationLegsParams {
+  limit?: number;
+  cursor?: string;
+  peerHubId?: string;
+  recordId?: string;
+  kind?: FederationLegKind;
+  reason?: FederationLegReason;
+}
+
+/** One leg this Server wrote for a peer, with its delivery status (`GET /federation/v1/admin/peers/{peerHubId}/records`). */
+export interface FederationPeerLeg {
+  legId: string;
+  recordId: string;
+  kind: FederationLegKind;
+  status: FederationLegStatus;
+  carried?: string | null;
+  outcome?: FederationVerdict | null;
+  idempotencyKey?: string | null;
+  deliveredAt?: string | null;
+  reason?: FederationLegReason | null;
+  abandoned: boolean;
+  attempts: number;
+  lastAttemptedAt?: string | null;
+  lastError?: string | null;
+  lastErrorReason?: FederationLegErrorReason | null;
+  createdAt: string;
+  updatedAt: string;
+  recordStatus: string;
+}
+
+/** Query of `federationAdmin.listPeerRecords()`. */
+export interface ListFederationPeerRecordsParams {
+  limit?: number;
+  cursor?: string;
+  status?: FederationLegStatus;
+  kind?: FederationLegKind;
+  recordId?: string;
+}
+
+/** Body of `federationAdmin.resendToPeer()`. */
+export interface ResendToPeerParams {
+  /** Re-send one record only. */
+  recordId?: string;
+  limit?: number;
+  /** Change nothing: list what would be sent. */
+  dryRun?: boolean;
+  /** Consider records changed at or after this instant. */
+  since?: string;
+  /** `nextCursor` of the previous page. */
+  cursor?: string;
+}
+
+/** Why `resendToPeer()` considered a record: what is missing or stale on the peer's side. */
+export type FederationResendBasis = 'expired_signal' | 'failed_leg' | 'missing_leg' | 'stale_leg';
+
+/** What `resendToPeer()` did with one record. */
+export type FederationResendOutcome = 'pending_recovery' | 'sent' | 'skipped' | 'would_send';
+
+/** Why `resendToPeer()` skipped a record. */
+export type FederationResendSkipReason =
+  | 'leg_in_flight'
+  | 'no_local_identity'
+  | 'not_owned'
+  | 'not_published'
+  | 'not_shared'
+  | 'nothing_to_send'
+  | 'org_deactivated_at_publish'
+  | 'peer_not_active'
+  | 'record_not_found'
+  | 'share_off_at_publish'
+  | 'superseded'
+  | 'up_to_date';
+
+/** One record `resendToPeer()` handled. */
+export interface FederationResendItem {
+  recordId: string;
+  peerHubId: string;
+  basis?: FederationResendBasis | null;
+  outcome: FederationResendOutcome;
+  skipReason?: FederationResendSkipReason | null;
+  /** The legs sent (or that a dry run would send). */
+  sends: {
+    stateTransition?: { state: string };
+    signal?: { recommendation: SettlementSignal; outcome?: FederationVerdict | null; reasonCode?: string | null };
+    dispute?: { disputeId: string; action: DisputeProtocolAction; disputeStatus: string };
+  };
+  /** Older legs the sent ones replaced. */
+  superseded: Array<{ kind: FederationLegKind; idempotencyKey?: string | null; carried?: string | null }>;
+}
+
+/** Where the entitlement window of a `resendToPeer()` starts: the peer's own history, or the operator's `since`. */
+export type FederationResendEntitledSource = 'operator' | 'peer_history';
+
+/** Result of `federationAdmin.resendToPeer()`. */
+export interface ResendToPeerResult {
+  peerHubId: string;
+  dryRun: boolean;
+  entitledSince?: string | null;
+  entitledSinceSource: FederationResendEntitledSource;
+  items: FederationResendItem[];
+  sent: number;
+  pendingRecovery: number;
+  skipped: number;
+  /** Set when the run stopped early on an error at one record. */
+  stopped?: { recordId: string; error: string } | null;
+  nextCursor?: string | null;
+  hasMore: boolean;
+  nextSteps?: NextStep[];
+}
+
+/** Why an ephemeral cert listing row reads as it does: `active`, `expired` or `revoked`. */
+export type EphemeralCertStatus = 'active' | 'expired' | 'revoked';
+
+/** One row of `admin.listEphemeralCerts()`: identifiers and instants only. */
+export interface AdminEphemeralCert {
+  id: string;
+  agentId: string;
+  agentOrgId: string;
+  trustedIssuerId: string;
+  orgId?: string | null;
+  oidcIss: string;
+  oidcSub: string;
+  publicKeyThumbprint: string;
+  scopes: string[];
+  signingKeyId: string;
+  issuedAt: string;
+  expiresAt: string;
+  status: EphemeralCertStatus;
+  revokedAt?: string | null;
+  /** Who revoked it. */
+  revokedBy?: string | null;
+  revocationReason?: EphemeralCertRevocationReason | null;
+}
+
+/** Query of `admin.listEphemeralCerts()`. Without the `include*` flags only certs that still authenticate are listed. */
+export interface ListEphemeralCertsParams extends CursorListParams {
+  agentId?: string;
+  trustedIssuerId?: string;
+  /** Add certs past their `expiresAt`. */
+  includeExpired?: boolean;
+  /** Add revoked certs. */
+  includeRevoked?: boolean;
+}
+
+/** Result of `admin.revokeAgentCerts()`. */
+export interface RevokeAgentCertsResult {
+  agentId: string;
+  /** Live certs revoked; 0 when the agent had none. */
+  revokedCount: number;
+  certIds: string[];
+  nextSteps?: NextStep[];
+}
+
+/** The issuer a Server signs under, as recorded, beside the configured one and any change in flight. */
+export interface ServerIssuerState {
+  /** The issuer the database recorded; null before a boot of this release recorded one. */
+  issuer?: string | null;
+  /** The value `AGLEDGER_EXTERNAL_URL` carries in this process. */
+  configuredIssuer: string;
+  recordedAt?: string | null;
+  /** A change announced and not yet booted under. */
+  pending?: { issuer: string; announcedAt: string; announcementEntryId: string } | null;
+  /** The last completed change. */
+  lastChange?: {
+    previousIssuer: string;
+    changedAt: string;
+    announcementEntryId: string;
+    changeEntryId?: string | null;
+  } | null;
+}
+
+/** Result of `admin.getIssuer()`. */
+export interface ServerIssuer extends ServerIssuerState {
+  nextSteps?: NextStep[];
+}
+
+/** Body of `admin.announceIssuerChange()`. */
+export interface AnnounceIssuerChangeParams {
+  /** The new issuer: the exact `AGLEDGER_EXTERNAL_URL` the Server restarts under. */
+  issuer: string;
+  note?: string;
+}
+
+/** Result of `admin.announceIssuerChange()`. */
+export interface AnnounceIssuerChangeResult {
+  announcementEntryId: string;
+  state: ServerIssuerState;
+  warnings: string[];
+  consequences: string[];
+  nextSteps: NextStep[];
+}
+
+/** Body of `admin.withdrawIssuerChange()`. */
+export interface WithdrawIssuerChangeParams {
+  note?: string;
+}
+
+/** Result of `admin.withdrawIssuerChange()`. */
+export interface WithdrawIssuerChangeResult {
+  withdrawalEntryId: string;
+  withdrawnIssuer: string;
+  state: ServerIssuerState;
+  nextSteps: NextStep[];
+}
+
+/** One signed tree head of the org's SCITT log (`scitt.listCheckpoints()`). */
+export interface ScittSignedHead extends ScittCheckpoint {
+  signedAt: string;
+}
+
+/** Query of `scitt.listCheckpoints()`. */
+export interface ListScittCheckpointsParams {
+  cursor?: string;
+  limit?: number;
+  /** Only the heads at this tree size. */
+  treeSize?: number;
+}
+
+/** Query of `scitt.getConsistencyProof()`: `0 < first <= second <=` the current tree size. */
+export interface ScittConsistencyProofParams {
+  first: number;
+  second: number;
+}
+
+/**
+ * An RFC 9162 section 2.1.4 consistency proof that the tree of size `first` is
+ * a prefix of the tree of size `second`. Verify `consistencyPath` against the
+ * `rootHex` of the two signed heads you hold (`scitt.listCheckpoints()`), not
+ * against the roots returned here.
+ */
+export interface ScittConsistencyProof {
+  logId: string;
+  first: number;
+  second: number;
+  firstRootHex: string;
+  secondRootHex: string;
+  /** Lowercase hex, in the order the RFC 9162 verifier consumes it; empty when `first == second`. */
+  consistencyPath: string[];
+}
+
+/** Body of `schemas.disableVersion()` and `enableVersion()`: the publisher and org scope travel in the query. */
+export interface SchemaVersionScopeOptions extends SchemaScopeOptions {
+  /** Platform keys: the org that owns the schema. */
+  orgId?: string;
+}
+
+/** Result of `schemas.disableVersion()` and `schemas.enableVersion()`. */
+export interface SchemaVersionLifecycleResult {
+  type?: RecordType;
+  version?: number;
+  publisher?: string;
+  /** Post-state of the version: `DISABLED` after a disable, `ACTIVE` or `DISABLED` (type disabled) after an enable. */
+  status?: 'ACTIVE' | 'DISABLED';
+  /** True after `disableVersion()`, false after `enableVersion()`. */
+  versionDisabled?: boolean;
+  /** The type's own state, apart from this version's. */
+  typeStatus?: 'ACTIVE' | 'DISABLED';
+  /** The versions a create may now pin. */
+  activeVersions?: number[];
+  /** The version a create that omits `contractVersion` binds, or null when none is active. */
+  currentVersion?: number | null;
+  nextSteps?: NextStep[];
+}
+
+/** Options of `schemas.getManifest()`. */
+export interface SchemaManifestOptions extends SchemaScopeOptions {
+  /** Export this registered version instead of the latest. */
+  version?: number;
+}
+
+/** Backup health on `GET /v1/admin/ops-summary` and `system-health`. */
+export type BackupStatus = 'none' | 'not_assessed' | 'ok' | 'stale' | 'unread';
+
+/** Which mechanism wrote the newest backup. */
+export type BackupSource = 'compose' | 'helm_cronjob' | 'helm_pre_upgrade';
+
+/** The newest database backup as the Server read it. */
+export interface BackupHealth {
+  status: BackupStatus;
+  lastCompletedAt: string | null;
+  lastStartedAt: string | null;
+  sizeBytes: number | null;
+  source: BackupSource | null;
+  ageSeconds: number | null;
+  /** The age beyond which `status` reads `stale`. */
+  maxAgeHours: number;
 }

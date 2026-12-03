@@ -6,8 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **A performer can hand a Record back or answer a notarized one.** `records.decline(id, reason)` moves a Record to REJECTED with `terminalReason: 'PERFORMER_DECLINE'`; `records.performerResponse(id, 'ACKNOWLEDGED' | 'CONTESTED', statement?)` signs the answer onto the Record's chain and leaves it RECORDED. `RecordRow` reads `performerDecline` and `performerResponse`. The webhook and event types gain `record.declined`, `record.federation_declined` and `record.performer_responded`.
+- **Federation operations.** `federationAdmin.getDlqEntry()`, `discardDlq()`, `listLegs()`, `listPeerRecords()`, `pausePeer()`, `resumePeer()` and `resendToPeer()`. `listDlq()` and `recoverDlq()` take `peerHubId` and `recordId`, and `recoverDlq()` reports `superseded`. `FederationPeer` reads `heldLegs`, `pausedAt`, `pausedBy`, `pauseReason`, `lastInboundAt` and `lastInboundKind`, and a peer's status can be `paused`. `records.search()` and `records.counts()` take `sharedWithPeer`.
+- **Certificates and issuer.** `admin.listEphemeralCerts()`, `admin.revokeAgentCerts()`, `admin.getIssuer()`, `admin.announceIssuerChange()` and `admin.withdrawIssuerChange()`. A cert reads `revocationReason`; a deactivation result reads `certsRevoked`.
+- **Per-version schema retirement.** `schemas.disableVersion()` and `schemas.enableVersion()`; schema rows read `versionDisabled`, schema diffs `breaksBackward` and `breaksForward`, `schemas.preview()` `incompatibleWith`, and `schemas.getManifest()` takes `version`.
+- **SCITT monitoring.** `scitt.listCheckpoints()` and `scitt.getConsistencyProof()`.
+- **`compliance.exportSchemaChain()`** reads an org's schema-registry chain (or the Server-wide one with `serverWide`). An audit export reads `schemaBinding` and `checkpointEvidence`, each entry's `integrity.contentBinding` and `schemaBinding`, and `chainIntegrityReason` and `chainIntegrityDetail.failure` add `content_field_drift`, `content_hash_mismatch`, `content_row_missing`, `content_row_record_mismatch`, `content_row_unsigned` and `schema_ref_drift`. `RecordIntegrity` reads `contentBinding` and `schemaBinding`.
+- **Operations fields.** `OpsSummary` reads `backup`, `secretRotation`, `federation.peers.paused`, `federation.legs.held`, `webhooks.ownerDeactivated` and the SCITT and pending-anchor fields of `vault.anchoring`; `SystemHealth` and the support bundle read `backup`. Webhook rows read `ownerDeactivated` and `admin.retryAllDlq()` reports `skippedOwnerDeactivated`. The vault anchor reconcile result reads `missingInBucket`, `missingAnchors` and `scitt`, with the status `anchors_missing`; anchor verify can answer `deleted`.
+- `AccountProfile` reads `impliedScopes` and `oidcBearer`; `discovery.getScopeProfiles()` returns `scopeImplications`. The `agents:self` scope (implied by `agents:manage`) is in `Scopes`, held by the `agent-full` profile.
+- **`compliance.exportAuditVaultAll()`** walks the bulk audit export. A page the Server holds back (`heldBack`, `holdbackSeconds`, `retryAfterSeconds`, which can be empty) is waited out and its cursor resent. `StreamHeldBackError` carries the cursor to resume from when the Server asks for more than 300 seconds or holds the stream back 20 pages in a row. The generic `paginate` behind every `listAll` does the same.
+
 ### Changed
 
+- `AGLedger-On-Behalf-Of` rides only the routes the Server takes it on: Record create, bulk create, update and transitions (cancel, revision, accept, reject, decline, performer response), references, verdicts, completions, disputes (open, evidence, withdraw, resolve), compliance filings and A2A. `onBehalfOf` on any other call now throws `ConfigurationError` before the request is sent, where the Server answered 400.
+- `OrgAdminRead.callerKeyId` is `string | null`: an OIDC bearer has no key, and `callerOidc` names it.
 - An `oidcCertCredential()` serves one Server. Passed to a client for a second Server, it throws `ConfigurationError` instead of handing that Server the first one's cert, which was refused and re-exchanged on every alternation. The README says to build one credential per process for each Server, since the Server budgets cert exchanges per source address.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 

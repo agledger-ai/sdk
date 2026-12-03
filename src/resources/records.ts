@@ -24,6 +24,7 @@ import type {
   RecordGraph,
   RecordRowCompact,
   RecordCompactPage,
+  PerformerResponseKind,
   CountRecordsParams,
   AuditExportFormat,
   RecordCounts,
@@ -300,6 +301,37 @@ export class RecordsResource {
   /** List Records proposed to the authenticated agent (pending acceptance). */
   listProposals(params?: CursorListParams, options?: RequestOptions): Promise<Page<RecordRow>> {
     return this.http.getPage<RecordRow>('/v1/records/agent/proposals', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * Hand a Record back as its named performer: work you hold and cannot or will
+   * not do. Taken at CREATED (once the proposal is accepted or the Record
+   * registered), at ACTIVE and at REVISION_REQUESTED, including on a Record
+   * created with `autoActivate`. The Record moves to REJECTED and reads
+   * `performerDecline` (the status it was declined from, the reason, the
+   * instant) and `terminalReason: 'PERFORMER_DECLINE'`. `reason` is required
+   * (max 2000 chars). Backed by `POST /v1/records/{id}/decline`.
+   */
+  decline(id: string, reason: string, options?: RequestOptions): Promise<RecordRow> {
+    return this.http.post<RecordRow>(path`/v1/records/${id}/decline`, { reason }, options);
+  }
+
+  /**
+   * Answer a notarized Record as the performer it names: `ACKNOWLEDGED` or
+   * `CONTESTED`, with an optional `statement` (max 2000 chars). The answer is a
+   * signed entry on the Record's own chain and `performerResponse` reads the
+   * latest. The Record stays RECORDED: this is not a state transition, a
+   * dispute or a verdict. Backed by `POST /v1/records/{id}/performer-response`.
+   */
+  performerResponse(
+    id: string,
+    response: PerformerResponseKind,
+    statement?: string,
+    options?: RequestOptions,
+  ): Promise<RecordRow> {
+    const body: Record<string, unknown> = { response };
+    if (statement !== undefined) body.statement = statement;
+    return this.http.post<RecordRow>(path`/v1/records/${id}/performer-response`, body, options);
   }
 
   /** Request revision after principal rejection (rework loop). Principal only. */

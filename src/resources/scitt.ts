@@ -1,6 +1,15 @@
 import { path } from '../path.js';
 import type { HttpClient } from '../http.js';
-import type { RequestOptions, ScittConfiguration, ScittCheckpoint } from '../types.js';
+import type {
+  RequestOptions,
+  ScittConfiguration,
+  ScittCheckpoint,
+  ScittSignedHead,
+  ListScittCheckpointsParams,
+  ScittConsistencyProof,
+  ScittConsistencyProofParams,
+  Page,
+} from '../types.js';
 
 /**
  * SCITT Transparency Service surface (draft-ietf-scitt-scrapi-09).
@@ -44,6 +53,28 @@ export class ScittResource {
    */
   getCheckpoint(options?: RequestOptions): Promise<ScittCheckpoint> {
     return this.http.get<ScittCheckpoint>('/v1/scitt/checkpoint', undefined, options);
+  }
+
+  /**
+   * List the signed tree heads the org's log has published, oldest first: one
+   * per tree size each registration reached, plus one per size and key that
+   * {@link getCheckpoint} signed. `treeSize` narrows to the heads at one size,
+   * which is how a monitor fetches the head at a past size to check a
+   * consistency proof against. Keyset-paged.
+   */
+  listCheckpoints(params?: ListScittCheckpointsParams, options?: RequestOptions): Promise<Page<ScittSignedHead>> {
+    return this.http.getPage<ScittSignedHead>('/v1/scitt/checkpoints', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * Fetch the RFC 9162 section 2.1.4 consistency proof that the tree of size
+   * `first` is a prefix of the tree of size `second`, for a monitor holding two
+   * signed heads. Needs `0 < first <= second <=` the current tree size. Verify
+   * `consistencyPath` against the `rootHex` of the heads you hold
+   * ({@link listCheckpoints}), not against the roots in the response.
+   */
+  getConsistencyProof(params: ScittConsistencyProofParams, options?: RequestOptions): Promise<ScittConsistencyProof> {
+    return this.http.get<ScittConsistencyProof>('/v1/scitt/consistency-proof', params as unknown as Record<string, unknown>, options);
   }
 }
 

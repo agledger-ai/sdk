@@ -618,3 +618,50 @@ export class PaginationLimitError extends AgledgerError {
     this.maxPages = maxPages;
   }
 }
+
+/**
+ * A walk of the bulk audit export (`GET /v1/audit-vault/export`) that the Server
+ * keeps holding back. A held-back page stopped short of entries a long
+ * transaction on the Server database has not committed yet: the walk is not
+ * over, and sending the same cursor again after `retryAfterSeconds` resumes it
+ * with nothing skipped. The auto-paginating helpers do that themselves, and
+ * raise this error instead of waiting when the Server asks for more than 300
+ * seconds, or after 20 held-back pages in a row.
+ *
+ * Every item yielded before the error is valid and complete up to the held-back
+ * point. Resume later by passing {@link cursor} as the `cursor` param.
+ */
+export class StreamHeldBackError extends AgledgerError {
+  /** Path being walked. */
+  readonly path: string;
+  /** The cursor to resume from. Undefined only when the first page was already held back with none. */
+  readonly cursor: string | undefined;
+  /** Seconds the Server asked the caller to wait on the last held-back page. */
+  readonly retryAfterSeconds: number;
+  /** Consecutive held-back pages seen. */
+  readonly heldBackPages: number;
+  /** Items yielded before stopping. */
+  readonly itemsYielded: number;
+
+  constructor(
+    path: string,
+    cursor: string | undefined,
+    retryAfterSeconds: number,
+    heldBackPages: number,
+    itemsYielded: number,
+  ) {
+    super(
+      `GET ${path} is held back by a long-running transaction on the Server (retryAfterSeconds ${retryAfterSeconds}, ` +
+        `${heldBackPages} held-back page(s) in a row); the ${itemsYielded} item(s) yielded are complete up to that point. ` +
+        (cursor === undefined
+          ? 'Run the same walk again later.'
+          : `Resume later with the same params and cursor=${cursor}.`),
+    );
+    this.name = 'StreamHeldBackError';
+    this.path = path;
+    this.cursor = cursor;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.heldBackPages = heldBackPages;
+    this.itemsYielded = itemsYielded;
+  }
+}

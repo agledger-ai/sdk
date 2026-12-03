@@ -67,7 +67,32 @@ import {
   TimeoutError,
   ConfigurationError,
   PaginationLimitError,
+  StreamHeldBackError,
 } from './errors.js';
+
+/**
+ * The routes that take an `AGLedger-On-Behalf-Of` delegation token: the ones the
+ * Server validates and seals into the signed entry. It refuses the header with
+ * 400 on every other authenticated mutation, so the SDK raises before sending
+ * rather than let a token ride a request that cannot use it.
+ */
+const ON_BEHALF_OF_ROUTES: ReadonlyArray<readonly [method: string, pattern: RegExp]> = [
+  ['POST', /\/a2a$/],
+  ['POST', /\/v1\/records$/],
+  ['POST', /\/v1\/records\/bulk$/],
+  ['PATCH', /\/v1\/records\/[^/]+$/],
+  [
+    'POST',
+    /\/v1\/records\/[^/]+\/(?:transition|cancel|revision|accept|reject|decline|performer-response|references|verdict|completions|dispute|dispute\/evidence|dispute\/withdraw|compliance-records|ai-impact-assessment)$/,
+  ],
+  ['POST', /\/v1\/disputes\/[^/]+\/resolve$/],
+];
+
+/** Whether `AGLedger-On-Behalf-Of` may ride a request to this method and URL. */
+export function acceptsOnBehalfOf(method: string, url: string): boolean {
+  const { pathname } = new URL(url);
+  return ON_BEHALF_OF_ROUTES.some(([m, pattern]) => m === method && pattern.test(pathname));
+}
 
 const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_MAX_RETRIES = 3;
@@ -78,6 +103,16 @@ const MAX_BACKOFF = 30_000;
  * rather than a call that hangs for the requested time.
  */
 const MAX_RETRY_AFTER = MAX_BACKOFF;
+
+/**
+ * A walk waits out a held-back page (`heldBack: true`) and resends its cursor.
+ * It gives the caller the cursor to resume from instead when the Server asks for
+ * more than this many seconds, or after this many held-back pages in a row.
+ */
+const HELD_BACK_MAX_WAIT_SECONDS = 300;
+const HELD_BACK_MAX_PAGES = 20;
+/** Wait on a held-back page that names no `retryAfterSeconds`. */
+const HELD_BACK_DEFAULT_WAIT_SECONDS = 5;
 
 /**
  * Runaway guard on an unbounded auto-paginating walk. Hitting it is an error,
@@ -544,10 +579,36 @@ export class HttpClient {
     let cursor: string | undefined;
     let pagesRead = 0;
     let itemsYielded = 0;
+    let heldBackPages = 0;
 
     while (pagesRead < maxPages) {
       const pageParams = { ...params, ...(cursor ? { cursor } : {}) };
-      const page = await this.getPage<T>(path, pageParams, options);
+      const { page, envelope } = await this.getPageWithEnvelope<T>(path, pageParams, options);
+      // A held-back page (the bulk audit export) stopped short of entries a
+      // long transaction on the Server has not committed: the walk is not
+      // done, and the same cursor resumes it after `retryAfterSeconds`. An
+      // empty one is not the end of the listing, so it is neither counted as a
+      // page nor allowed to end the walk.
+      if (envelope.heldBack === true) {
+        heldBackPages++;
+        const resume = page.nextCursor || cursor;
+        const wait =
+          typeof envelope.retryAfterSeconds === 'number' && envelope.retryAfterSeconds >= 0
+            ? envelope.retryAfterSeconds
+            : HELD_BACK_DEFAULT_WAIT_SECONDS;
+        for (const item of page.data) {
+          yield item;
+          itemsYielded++;
+          if (maxItems !== undefined && itemsYielded >= maxItems) return;
+        }
+        if (wait > HELD_BACK_MAX_WAIT_SECONDS || heldBackPages > HELD_BACK_MAX_PAGES) {
+          throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsYielded);
+        }
+        await this.sleep(wait * 1000, options?.signal, options?.idempotencyKey);
+        cursor = resume;
+        continue;
+      }
+      heldBackPages = 0;
       pagesRead++;
 
       for (const item of page.data) {
@@ -770,6 +831,11 @@ export class HttpClient {
    */
   private async send<T>(spec: SendSpec<T>): Promise<T> {
     const { method, url, options, idempotencyKey } = spec;
+    if (options?.onBehalfOf && !acceptsOnBehalfOf(method, url)) {
+      throw new ConfigurationError(
+        `onBehalfOf is not accepted on ${method} ${new URL(url).pathname}: the Server takes the AGLedger-On-Behalf-Of header on Record writes, completions, disputes, references, compliance filings and A2A only.`,
+      );
+    }
     const signal = options?.signal;
     const timeout = options?.timeout === undefined ? this.timeout : checkedTimeout(options.timeout);
     const authState: AuthRetryState = { forceRefresh: false, reauthenticated: false };

@@ -39,6 +39,10 @@ export const Scopes = {
 
   // Agents
   AGENTS_READ: 'agents:read',
+  // Writes the caller's own agent row: its descriptive fields, external
+  // references and capability declaration. `agents:manage` implies it
+  // (see `ScopeImplications`).
+  AGENTS_SELF: 'agents:self',
   AGENTS_MANAGE: 'agents:manage',
 
   // Disputes. `disputes:read` views a dispute; `disputes:write` opens one,
@@ -62,6 +66,16 @@ export const Scopes = {
 } as const;
 
 export type Scope = (typeof Scopes)[keyof typeof Scopes];
+
+/**
+ * Scopes a held scope carries with it (`scopeImplications` on
+ * `GET /v1/scope-profiles`). A key holding the key of an entry holds every
+ * scope it lists on every scope check, though its stored list does not name
+ * them.
+ */
+export const ScopeImplications: Readonly<Partial<Record<Scope, readonly Scope[]>>> = {
+  [Scopes.AGENTS_MANAGE]: [Scopes.AGENTS_SELF],
+};
 
 /** Scope profile definition (mirrors an entry of the Server's scope profiles). */
 export interface ScopeProfile {
@@ -154,7 +168,8 @@ export const ScopeProfiles: Record<string, ScopeProfile> = {
     name: 'agent-full',
     description:
       'Full agent; record lifecycle, completions, disputes, events, schemas, self-audit of own records, ' +
-      'and self-introspection of own drift',
+      'self-introspection of own drift, and writes to its own agent row (agentClass, ownerRef, orgUnit, ' +
+      'description, agentCardUrl; external references; capability declaration; never the oidcIss/oidcSub binding)',
     allowedRoles: ['agent'],
     scopes: [
       Scopes.RECORDS_READ,
@@ -162,6 +177,7 @@ export const ScopeProfiles: Record<string, ScopeProfile> = {
       Scopes.COMPLETIONS_READ,
       Scopes.COMPLETIONS_WRITE,
       Scopes.AGENTS_READ,
+      Scopes.AGENTS_SELF,
       Scopes.DISPUTES_READ,
       Scopes.DISPUTES_WRITE,
       Scopes.EVENTS_READ,

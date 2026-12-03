@@ -8,6 +8,18 @@ import type {
   PeeringToken,
   CreatePeeringTokenParams,
   FederationDlqEntry,
+  FederationDlqEntryDetail,
+  ListFederationDlqParams,
+  RecoverFederationDlqParams,
+  RecoverFederationDlqResult,
+  DiscardFederationDlqResult,
+  FederationOperatorReasonParams,
+  FederationFailedLeg,
+  ListFederationLegsParams,
+  FederationPeerLeg,
+  ListFederationPeerRecordsParams,
+  ResendToPeerParams,
+  ResendToPeerResult,
   NextStep,
 } from '../types.js';
 
@@ -64,24 +76,114 @@ export class FederationAdminResource {
     return this.http.delete(path`/federation/v1/admin/peers/${peerHubId}`, undefined, options);
   }
 
-  /** List failed outbound federation messages in the dead-letter queue. */
+  /**
+   * List failed outbound federation messages in the dead-letter queue. Filter by
+   * `peerHubId` and `recordId`.
+   */
   listDlq(
-    params?: { limit?: number; cursor?: string },
+    params?: ListFederationDlqParams,
     options?: RequestOptions,
   ): Promise<Page<FederationDlqEntry>> {
-    return this.http.getPage<FederationDlqEntry>('/federation/v1/admin/dlq', params, options);
+    return this.http.getPage<FederationDlqEntry>('/federation/v1/admin/dlq', params as Record<string, unknown>, options);
   }
 
   /**
-   * Recover stuck or failed outbound federation jobs. `{ dryRun: true }`
-   * changes nothing: it answers `recovered: 0` and reports how many jobs are
-   * eligible in `inspected`.
+   * Read one dead-lettered outbound job by id: its leg's attempts and last
+   * error, whether it still waits, and once settled what settled it.
+   */
+  getDlqEntry(id: string, options?: RequestOptions): Promise<FederationDlqEntryDetail> {
+    return this.http.get<FederationDlqEntryDetail>(path`/federation/v1/admin/dlq/${id}`, undefined, options);
+  }
+
+  /**
+   * Rule one dead-lettered job out of delivery. The legs it names are given up
+   * with reason `operator_discarded`, a signed `FEDERATION_DELIVERY_FAILED`
+   * entry with `abandoned: true` goes on the record's chain, and the entry
+   * leaves the DLQ. `reason` is optional (max 500 characters).
+   */
+  discardDlq(
+    id: string,
+    params: FederationOperatorReasonParams = {},
+    options?: RequestOptions,
+  ): Promise<DiscardFederationDlqResult> {
+    return this.http.post<DiscardFederationDlqResult>(path`/federation/v1/admin/dlq/${id}/discard`, params, options);
+  }
+
+  /**
+   * Recover stuck or failed outbound federation jobs, optionally narrowed to
+   * one peer (`peerHubId`) or record (`recordId`). `{ dryRun: true }` changes
+   * nothing: it answers `recovered: 0` and reports how many jobs are eligible
+   * in `inspected`. `superseded` counts jobs a newer dispatch of the same leg
+   * replaced.
    */
   recoverDlq(
-    params: { limit?: number; dryRun?: boolean } = {},
+    params: RecoverFederationDlqParams = {},
     options?: RequestOptions,
-  ): Promise<{ recovered: number; inspected: number; dryRun: boolean; nextSteps?: NextStep[] }> {
-    return this.http.post('/federation/v1/admin/dlq/recover', params, options);
+  ): Promise<RecoverFederationDlqResult> {
+    return this.http.post<RecoverFederationDlqResult>('/federation/v1/admin/dlq/recover', params, options);
+  }
+
+  /**
+   * List outbound legs that did not reach their peer (one record, one peer,
+   * one kind), oldest first: legs out of retries, legs the peer refused for
+   * good, legs dropped with a revoked peer, expired signals and given-up dead
+   * letters. Filter by `peerHubId`, `recordId`, `kind` and `reason`. `total` is
+   * the unfiltered count.
+   */
+  listLegs(params?: ListFederationLegsParams, options?: RequestOptions): Promise<Page<FederationFailedLeg>> {
+    return this.http.getPage<FederationFailedLeg>('/federation/v1/admin/legs', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * List what this Server shared with one peer: every leg it wrote for it, with
+   * its delivery status, oldest first. Filter by `status`, `kind` and
+   * `recordId`. A record with no leg here was never sent to the peer.
+   */
+  listPeerRecords(
+    peerHubId: string,
+    params?: ListFederationPeerRecordsParams,
+    options?: RequestOptions,
+  ): Promise<Page<FederationPeerLeg>> {
+    return this.http.getPage<FederationPeerLeg>(
+      path`/federation/v1/admin/peers/${peerHubId}/records`,
+      params as Record<string, unknown>,
+      options,
+    );
+  }
+
+  /**
+   * Hold outbound delivery to an active peer, for maintenance on either side.
+   * Held legs spend no retries and do not dead-letter. `reason` is optional
+   * (max 500 characters). End it with {@link resumePeer}.
+   */
+  pausePeer(
+    peerHubId: string,
+    params: FederationOperatorReasonParams = {},
+    options?: RequestOptions,
+  ): Promise<FederationPeer> {
+    return this.http.post<FederationPeer>(path`/federation/v1/admin/peers/${peerHubId}/pause`, params, options);
+  }
+
+  /**
+   * End a pause. Held legs are delivered within about 300 seconds, each
+   * record's in its original order. Only a paused peer can be resumed.
+   */
+  resumePeer(peerHubId: string, options?: RequestOptions): Promise<FederationPeer> {
+    return this.http.post<FederationPeer>(path`/federation/v1/admin/peers/${peerHubId}/resume`, {}, options);
+  }
+
+  /**
+   * Re-send to one active or paused peer what each record it is owed holds now
+   * and the peer does not: the current status, the latest Settlement Signal and
+   * the latest dispute. `{ dryRun: true }` lists what would be sent. Page with
+   * `cursor`.
+   */
+  resendToPeer(
+    peerHubId: string,
+    params: ResendToPeerParams = {},
+    options?: RequestOptions,
+  ): Promise<ResendToPeerResult> {
+    return this.http.post<ResendToPeerResult>(path`/federation/v1/admin/peers/${peerHubId}/resend`, params, options);
   }
 
   /**

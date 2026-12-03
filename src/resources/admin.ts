@@ -2,6 +2,14 @@ import { path } from '../path.js';
 import type { HttpClient } from '../http.js';
 import type {
   AcknowledgeVaultRewindParams,
+  AdminEphemeralCert,
+  AnnounceIssuerChangeParams,
+  AnnounceIssuerChangeResult,
+  ListEphemeralCertsParams,
+  RevokeAgentCertsResult,
+  ServerIssuer,
+  WithdrawIssuerChangeParams,
+  WithdrawIssuerChangeResult,
   AdminAgent,
   AdminApiKey,
   AdminImportRecordsParams,
@@ -284,6 +292,55 @@ export class AdminResource {
   /** Revoke a single ephemeral signing cert by ID. */
   revokeEphemeralCert(certId: string, options?: RequestOptions): Promise<RevokeEphemeralCertResult> {
     return this.http.post<RevokeEphemeralCertResult>(path`/v1/admin/ephemeral-certs/${certId}/revoke`, {}, options);
+  }
+
+  /**
+   * List the ephemeral certs issued by the OIDC exchange, newest first. By
+   * default only certs that still authenticate; `includeExpired` and
+   * `includeRevoked` add the others. Rows carry identifiers and instants only,
+   * including who revoked a cert and why (`revocationReason`).
+   */
+  listEphemeralCerts(params?: ListEphemeralCertsParams, options?: RequestOptions): Promise<Page<AdminEphemeralCert>> {
+    return this.http.getPage<AdminEphemeralCert>('/v1/admin/ephemeral-certs', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * Revoke every live ephemeral cert of one agent in a single transaction. The
+   * agent stays active and can exchange a fresh OIDC token at once;
+   * `deactivateAgent()` refuses that too. An agent with no live cert answers
+   * `revokedCount: 0`.
+   */
+  revokeAgentCerts(agentId: string, options?: RequestOptions): Promise<RevokeAgentCertsResult> {
+    return this.http.post<RevokeAgentCertsResult>(path`/v1/admin/agents/${agentId}/revoke-certs`, {}, options);
+  }
+
+  /**
+   * Read the issuer this Server signs under, as the database recorded it, beside
+   * the value this process is configured with, any pending change and the last
+   * completed one. Platform key with `admin:system`.
+   */
+  getIssuer(options?: RequestOptions): Promise<ServerIssuer> {
+    return this.http.get<ServerIssuer>('/v1/admin/issuer', undefined, options);
+  }
+
+  /**
+   * Announce a change of the Server issuer: the named procedure for moving to a
+   * new `AGLEDGER_EXTERNAL_URL`. Call it on a Server still running under the
+   * current issuer; it signs the announcement and records the successor as
+   * pending. Then restart every process with `AGLEDGER_EXTERNAL_URL` set to
+   * exactly `issuer`. Nothing else changes until that restart. Platform key
+   * with `admin:system`.
+   */
+  announceIssuerChange(params: AnnounceIssuerChangeParams, options?: RequestOptions): Promise<AnnounceIssuerChangeResult> {
+    return this.http.post<AnnounceIssuerChangeResult>('/v1/admin/issuer/change', params, options);
+  }
+
+  /**
+   * Withdraw a pending issuer change before any process has booted under it.
+   * Refused with 422 when nothing is pending.
+   */
+  withdrawIssuerChange(params: WithdrawIssuerChangeParams = {}, options?: RequestOptions): Promise<WithdrawIssuerChangeResult> {
+    return this.http.post<WithdrawIssuerChangeResult>('/v1/admin/issuer/change/withdraw', params, options);
   }
 
   /**
