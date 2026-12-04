@@ -53,16 +53,37 @@ export interface OidcCertCredentialOptions {
    * ahead of expiry. Default 0.5. Must be greater than 0 and at most 1.
    */
   refreshFraction?: number;
+  /**
+   * The algorithm of the key pair the cert binds. Default `ES384` (ECDSA
+   * P-384): every Server verifies it, a FIPS-mode Server included, and its
+   * request signature is 128 characters.
+   *
+   * `ML-DSA-87` and `ML-DSA-65` are the post-quantum choices. Before picking
+   * one, read `capabilities.agentKeyAlgorithms` on `GET /v1/conformance`: a
+   * FIPS-mode Server lists only `ES384` and refuses an ML-DSA key with 400.
+   * Under ML-DSA-87 every request carries a signature header of 6172
+   * characters and a cert of about 12 KB as its bearer, so any proxy between
+   * you and the Server needs header room for both.
+   */
+  keyAlgorithm?: AgentKeyAlgorithm;
 }
+
+/** The algorithms a cert's key pair can be. */
+export type AgentKeyAlgorithm = 'ES384' | 'ML-DSA-87' | 'ML-DSA-65';
+
+/** A cert key's public half as sent at exchange: a P-384 EC JWK, or an AKP JWK (RFC 9964) for ML-DSA. */
+export type AgentCertPublicKeyJwk =
+  | { kty: 'EC'; crv: 'P-384'; x: string; y: string }
+  | { kty: 'AKP'; alg: 'ML-DSA-87' | 'ML-DSA-65'; pub: string };
 
 /** The credential {@link oidcCertCredential} returns. */
 export interface OidcCertCredential extends BearerCredential {
   /**
    * The public half of the key every cert from this credential is bound to,
-   * as the Ed25519 JWK sent at exchange. It is what an offline verifier needs
-   * to re-check the agent signatures this credential sealed into the chain.
+   * as the JWK sent at exchange. It is what an offline verifier needs to
+   * re-check the agent signatures this credential sealed into the chain.
    */
-  readonly publicKeyJwk: { kty: 'OKP'; crv: 'Ed25519'; x: string };
+  readonly publicKeyJwk: AgentCertPublicKeyJwk;
 }
 
 /**
@@ -90,7 +111,7 @@ export class OidcExchangeError extends AgledgerApiError {
  * });
  * ```
  *
- * It holds one Ed25519 key pair, generated in memory when the credential is
+ * It holds one key pair (`keyAlgorithm`, ES384 by default), generated in memory when the credential is
  * created and never written anywhere. Each exchange binds that key to a new
  * cert. The cert is re-exchanged once `refreshFraction` of its lifetime has
  * passed, and once more if a request made with it is refused with 401.
@@ -98,7 +119,7 @@ export class OidcExchangeError extends AgledgerApiError {
  *
  * Because the credential holds the cert's key, it also signs every request
  * body: `X-Agent-Signature-Content-Hash` carries `sha256:<hex>` of the exact
- * bytes sent and `X-Agent-Signature` an Ed25519 signature over it. The Server
+ * bytes sent and `X-Agent-Signature` the key's signature over it. The Server
  * verifies it on every authenticated route and seals it into every chain entry
  * the request writes. Only this credential sends the headers: the Server
  * refuses them with 400 under any other credential (an API key, or an
@@ -115,8 +136,18 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
     );
   }
   const { getOidcToken, agentId } = options;
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const publicKeyJwk = publicJwk(publicKey);
+  const keyAlgorithm = options.keyAlgorithm ?? 'ES384';
+  if (!AGENT_KEY_ALGORITHMS.includes(keyAlgorithm)) {
+    throw new ConfigurationError(`keyAlgorithm must be one of ${AGENT_KEY_ALGORITHMS.join(', ')}; got ${String(options.keyAlgorithm)}.`);
+  }
+  const { publicKey, privateKey } = generateAgentKeyPair(keyAlgorithm);
+  const publicKeyJwk = publicJwk(publicKey, keyAlgorithm);
+  /** The raw signature the Server reads: ML-DSA as it is, ES384 as the 96-byte r||s. */
+  const signAgent = (input: string): string =>
+    (keyAlgorithm === 'ES384'
+      ? sign('sha384', Buffer.from(input, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' })
+      : sign(null, Buffer.from(input, 'utf8'), privateKey)
+    ).toString('base64');
 
   let cached: { token: string; refreshAt: number; expiresAt: number } | undefined;
   let inflight: Promise<string> | undefined;
@@ -131,7 +162,7 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
     }
     const token = oidcToken.trim();
     const sub = subjectOf(token);
-    const proofOfPossession = sign(null, Buffer.from(`${POP_CONTEXT}${sub}`, 'utf8'), privateKey).toString('base64');
+    const proofOfPossession = signAgent(`${POP_CONTEXT}${sub}`);
     const body = JSON.stringify({ oidcToken: token, publicKeyJwk, proofOfPossession, ...(agentId ? { agentId } : {}) });
 
     const url = `${ctx.baseUrl}/v1/auth/oidc/cert`;
@@ -226,7 +257,7 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
 
     signBody(body: Uint8Array): Record<string, string> {
       const hex = createHash('sha256').update(body).digest('hex');
-      const signature = sign(null, Buffer.from(`${AGENT_SIG_CONTEXT}${hex}`, 'utf8'), privateKey).toString('base64');
+      const signature = signAgent(`${AGENT_SIG_CONTEXT}${hex}`);
       return {
         'X-Agent-Signature-Content-Hash': `sha256:${hex}`,
         'X-Agent-Signature': signature,
@@ -235,9 +266,25 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
   };
 }
 
-function publicJwk(publicKey: KeyObject): { kty: 'OKP'; crv: 'Ed25519'; x: string } {
-  const jwk = publicKey.export({ format: 'jwk' });
-  return { kty: 'OKP', crv: 'Ed25519', x: String(jwk.x) };
+const AGENT_KEY_ALGORITHMS: readonly AgentKeyAlgorithm[] = ['ES384', 'ML-DSA-87', 'ML-DSA-65'];
+
+function generateAgentKeyPair(algorithm: AgentKeyAlgorithm): { publicKey: KeyObject; privateKey: KeyObject } {
+  if (algorithm === 'ES384') return generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+  try {
+    return generateKeyPairSync(algorithm === 'ML-DSA-87' ? 'ml-dsa-87' : 'ml-dsa-65');
+  } catch (err) {
+    throw new ConfigurationError(
+      `This runtime cannot generate an ${algorithm} key (${err instanceof Error ? err.message : String(err)}). Use keyAlgorithm: 'ES384', which every runtime and every Server supports.`,
+    );
+  }
+}
+
+/** The public key as the members the Server binds, and nothing else. */
+function publicJwk(publicKey: KeyObject, algorithm: AgentKeyAlgorithm): AgentCertPublicKeyJwk {
+  const jwk = publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+  return algorithm === 'ES384'
+    ? { kty: 'EC', crv: 'P-384', x: String(jwk['x']), y: String(jwk['y']) }
+    : { kty: 'AKP', alg: algorithm, pub: String(jwk['pub']) };
 }
 
 /** The token's `sub`, read without verifying: the Server verifies the token. */

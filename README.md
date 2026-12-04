@@ -179,8 +179,12 @@ credential keeps the current cert while that cert is valid and asks again
 shortly after. Once the cert has expired, or a request made with it was
 refused, a repeated token throws `OidcExchangeError` (409) saying so.
 
-The credential generates one Ed25519 key pair in memory and never writes it
-anywhere. Each exchange proves possession of that key, so the cert is bound to
+The credential generates one key pair in memory and never writes it
+anywhere. The key is ECDSA P-384 unless you pass `keyAlgorithm: 'ML-DSA-87'`
+or `'ML-DSA-65'`; `capabilities.agentKeyAlgorithms` on `GET /v1/conformance`
+lists what the Server binds, and a FIPS-mode Server binds P-384 only. An
+ML-DSA-87 key puts a 6172-character signature header and a cert of about
+12 KB on every request, so check the header limits of any proxy in between. Each exchange proves possession of that key, so the cert is bound to
 this process. Build one credential per process for each Server and pass it to
 every client for that Server: each credential makes its own exchanges, and the
 Server budgets exchanges per source address (30 a minute by default), shared by
@@ -504,7 +508,7 @@ which is not a trusted verdict.
 
 Decodes canonical COSE_Sign1 envelopes (RFC 9052, tag 18), walks the hash
 chain, and verifies the signature over each `Sig_structure` under the algorithm
-the verification key commits to (Ed25519 or ES256). `brokenAt.code` is a
+the verification key commits to (ML-DSA, ES384, ES256 or Ed25519). `brokenAt.code` is a
 canonical SCREAMING_SNAKE `FailureCode` (e.g. `CHAIN_HASH_MISMATCH`,
 `CHAIN_SIGNATURE_INVALID`).
 

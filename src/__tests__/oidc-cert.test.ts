@@ -128,13 +128,47 @@ describe('oidcCertCredential', () => {
     const { body } = server.exchanges[0];
     expect(Object.keys(body).sort()).toEqual(['agentId', 'oidcToken', 'proofOfPossession', 'publicKeyJwk']);
     expect(body.agentId).toBe('01a0b338-29a7-7fcf-b03d-ab26c1145356');
-    expect(body.publicKeyJwk).toEqual({ kty: 'OKP', crv: 'Ed25519', x: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-    expect(body.proofOfPossession).toMatch(/^[A-Za-z0-9+/]{86}==$/);
-    expect(body.proofOfPossession).toHaveLength(88);
+    // The default key is P-384: the 96-byte r||s, in padded standard base64.
+    expect(body.publicKeyJwk).toEqual({
+      kty: 'EC',
+      crv: 'P-384',
+      x: expect.stringMatching(/^[A-Za-z0-9_-]{64}$/),
+      y: expect.stringMatching(/^[A-Za-z0-9_-]{64}$/),
+    });
+    expect(body.proofOfPossession).toMatch(/^[A-Za-z0-9+/]{128}$/);
 
     const key = createPublicKey({ key: body.publicKeyJwk, format: 'jwk' });
     const signed = Buffer.from('agledger.oidc.cert.v1\nworkload-a', 'utf8');
-    expect(verify(null, signed, key, Buffer.from(body.proofOfPossession, 'base64'))).toBe(true);
+    expect(verify('sha384', signed, { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(body.proofOfPossession, 'base64'))).toBe(true);
+  });
+
+  it.each([
+    ['ML-DSA-87', 4627],
+    ['ML-DSA-65', 3309],
+  ] as const)('binds an %s key when asked: an AKP JWK, and raw signatures of %i bytes', async (keyAlgorithm, length) => {
+    const server = fakeServer();
+    const c = client(server.fetch, oidcCertCredential({ getOidcToken: tokenSource(), keyAlgorithm }));
+    await c.records.create({ type: 't', criteria: {} } as never);
+
+    const { body } = server.exchanges[0];
+    expect(Object.keys(body.publicKeyJwk).sort()).toEqual(['alg', 'kty', 'pub']);
+    expect(body.publicKeyJwk).toMatchObject({ kty: 'AKP', alg: keyAlgorithm });
+    const key = createPublicKey({ key: body.publicKeyJwk, format: 'jwk' });
+    const pop = Buffer.from(body.proofOfPossession, 'base64');
+    expect(pop).toHaveLength(length);
+    expect(pop.toString('base64')).toBe(body.proofOfPossession);
+    expect(verify(null, Buffer.from('agledger.oidc.cert.v1\nworkload-a', 'utf8'), key, pop)).toBe(true);
+
+    const { init } = server.requests.find((r) => r.url.endsWith('/v1/records'))!;
+    const headers = init.headers as Record<string, string>;
+    const hex = createHash('sha256').update(Buffer.from(init.body as string, 'utf8')).digest('hex');
+    const signature = Buffer.from(headers['X-Agent-Signature'], 'base64');
+    expect(signature).toHaveLength(length);
+    expect(verify(null, Buffer.from(`agledger.agent.sig.v1\n${hex}`, 'utf8'), key, signature)).toBe(true);
+  });
+
+  it('refuses a key algorithm no cert binds', () => {
+    expect(() => oidcCertCredential({ getOidcToken: tokenSource(), keyAlgorithm: 'Ed25519' as never })).toThrow(ConfigurationError);
   });
 
   it('omits agentId when none is given', async () => {
@@ -242,11 +276,11 @@ describe('oidcCertCredential', () => {
     const sent = Buffer.from(init.body as string, 'utf8');
     const hex = createHash('sha256').update(sent).digest('hex');
     expect(headers['X-Agent-Signature-Content-Hash']).toBe(`sha256:${hex}`);
-    expect(headers['X-Agent-Signature']).toMatch(/^[A-Za-z0-9+/]{86}==$/);
+    expect(headers['X-Agent-Signature']).toMatch(/^[A-Za-z0-9+/]{128}$/);
 
     const key = createPublicKey({ key: server.exchanges[0].body.publicKeyJwk, format: 'jwk' });
     const signed = Buffer.from(`agledger.agent.sig.v1\n${hex}`, 'utf8');
-    expect(verify(null, signed, key, Buffer.from(headers['X-Agent-Signature'], 'base64'))).toBe(true);
+    expect(verify('sha384', signed, { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(headers['X-Agent-Signature'], 'base64'))).toBe(true);
   });
 
   it('keeps the same signed bytes on the retry after a 401', async () => {
@@ -528,7 +562,7 @@ describe('oidcCertCredential', () => {
     const credential = oidcCertCredential({ getOidcToken: tokenSource() });
     expect(Object.keys(credential).sort()).toEqual(['getToken', 'publicKeyJwk', 'signBody']);
     expect(Object.keys(JSON.parse(JSON.stringify(credential)))).toEqual(['publicKeyJwk']);
-    expect(Object.keys(credential.publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x']);
+    expect(Object.keys(credential.publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x', 'y']);
   });
 
   it('exposes the public JWK it binds every cert to', async () => {

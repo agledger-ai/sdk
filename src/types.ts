@@ -4151,6 +4151,8 @@ export interface ConformanceResponse {
      * the per-entry inclusion proofs.
      */
     vaultSigningCadence?: 'per-entry' | 'batched' | (string & {});
+    /** Algorithms of the agent key an ephemeral cert may bind on this Server: `ES384`, and `ML-DSA-87` and `ML-DSA-65` where its host computes them. */
+    agentKeyAlgorithms?: string[];
     delegationChains?: boolean;
     cascadingGate?: boolean;
     disputeResolution?: boolean;
@@ -7530,11 +7532,15 @@ export interface RotateKeyResult {
 /** Parameters for `POST /v1/auth/oidc/cert`: exchange an OIDC token for a cert. */
 export interface IssueEphemeralCertParams {
   oidcToken: string;
-  /** Caller-generated public key (JWK) the cert will be bound to. */
+  /**
+   * Caller-generated public key the cert will be bound to: a P-384 EC JWK
+   * (`{ kty: "EC", crv: "P-384", x, y }`) or an AKP JWK for ML-DSA-87 or
+   * ML-DSA-65 (`{ kty: "AKP", alg, pub }`).
+   */
   publicKeyJwk: Record<string, unknown>;
   /**
-   * Ed25519 signature over the UTF-8 bytes of `agledger.oidc.cert.v1\n<token sub>`,
-   * STANDARD base64 with `==` padding (88 characters), not base64url.
+   * The key's signature over the UTF-8 bytes of `agledger.oidc.cert.v1\n<token sub>`,
+   * raw, in standard base64 (not base64url): ES384 as the 96-byte `r||s`, not DER.
    * {@link oidcCertCredential} does the whole exchange for you.
    */
   proofOfPossession: string;
