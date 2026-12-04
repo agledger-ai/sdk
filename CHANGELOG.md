@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+
+- **`ConformanceResponse.capabilities`** follows the Server's current `/v1/conformance`. `ed25519Signatures` is gone: read `signingAlgorithms`, which lists what the Server signs with (`ML-DSA-87` by default, `ES384` on a FIPS-mode host). New `vaultSigningCadence` (`per-entry` or `batched`). A capability value can now be a string, so the index signature is `boolean | string | string[] | undefined`.
+
 ## [3.3.0] - 2026-12-03
 
 Built for AGLedger Server 3.1.0. The routes and fields new in this release need a 3.1.0 Server; everything else works against a Server 2.0 or later, as before.

@@ -4135,15 +4135,22 @@ export interface ConformanceResponse {
     twoPhaseGate?: boolean;
     auditVault?: boolean;
     hashChainIntegrity?: boolean;
-    ed25519Signatures?: boolean;
     /**
-     * Signature algorithms this build can sign chain envelopes with, e.g.
-     * `['Ed25519']`. The Server derives `ed25519Signatures` from this same
-     * registry, so the two cannot disagree. A non-default algorithm also
-     * requires the server's boot-time opt-in; per-key algorithm resolution
-     * for verification lives on `GET /v1/verification-keys`.
+     * Signature algorithms this Server can sign chain envelopes with on its
+     * host: `ML-DSA-87` by default, `ES384` on a FIPS-mode host. History
+     * signed under an algorithm not listed here still verifies; per-key
+     * algorithm resolution for verification lives on
+     * `GET /v1/verification-keys`.
      */
     signingAlgorithms?: string[];
+    /**
+     * When this Server signs chain entries. `per-entry`: each entry carries
+     * its own COSE signature. `batched`: record and schema chain entries
+     * carry an empty signature and a batch marker, and a signed batch head
+     * attests each; `GET /v1/records/{id}/audit-export` carries the heads and
+     * the per-entry inclusion proofs.
+     */
+    vaultSigningCadence?: 'per-entry' | 'batched' | (string & {});
     delegationChains?: boolean;
     cascadingGate?: boolean;
     disputeResolution?: boolean;
@@ -4172,7 +4179,7 @@ export interface ConformanceResponse {
      * federation signing key configured). Says nothing about peers.
      */
     federation?: boolean;
-    [key: string]: boolean | string[] | undefined;
+    [key: string]: boolean | string | string[] | undefined;
   };
   /** Number of registered contract types in this org. */
   contractTypes?: number;
