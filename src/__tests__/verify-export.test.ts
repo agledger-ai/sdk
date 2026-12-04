@@ -548,11 +548,12 @@ describe('verifyExport: a page of a cross-record export', () => {
 
 describe('@agledger/sdk/verify: its runtime surface', () => {
   it('is verifyExport and the four values verify-core gives for reading a document and a result', () => {
-    expect(Object.keys(subpath).toSorted()).toEqual(['NOT_A_RECORD_EXPORT', 'auditVaultExportKind', 'pinPredatesDetail', 'unverifiableDetail', 'verifyExport']);
+    expect(Object.keys(subpath).toSorted()).toEqual(['NOT_A_RECORD_EXPORT', 'auditVaultExportKind', 'pinPredatesDetail', 'uncomputableNote', 'unverifiableDetail', 'verifyExport']);
     expect(subpath.auditVaultExportKind).toBe(core.auditVaultExportKind);
     expect(subpath.NOT_A_RECORD_EXPORT).toBe(core.NOT_A_RECORD_EXPORT);
     expect(subpath.pinPredatesDetail).toBe(core.pinPredatesDetail);
     expect(subpath.unverifiableDetail).toBe(core.unverifiableDetail);
+    expect(subpath.uncomputableNote).toBe(core.uncomputableNote);
   });
 });
 
@@ -562,7 +563,7 @@ describe('verifyExport: signatures this build cannot compute', () => {
     expect(result.valid).toBe(false);
     expect(result.verdict).toBe('failed');
     expect(result.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
-    expect(result.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] });
+    expect(result.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }], consequences: [] });
     expectTypeOf(result.verdict).toEqualTypeOf<'trusted' | 'unanchored' | 'unverifiable' | 'failed'>();
   });
 
@@ -621,5 +622,22 @@ describe('verifyExport: a pin held since before the Server moved to ML-DSA', () 
     const result = verifyExport(altered, { trustAnchors: [OLD_PIN] });
     expect(result.keyTrust.successorPins).toEqual([NEW_PIN]);
     expect(result.verdict).toBe('failed');
+  });
+});
+
+describe('verifyExport on a host that computes Ed25519 and ES384: a Server that moved from one to the other', () => {
+  const read = (name: string): RecordAuditExport =>
+    JSON.parse(readFileSync(new URL(`./fixtures/es384-successor/${name}`, import.meta.url), 'utf8')) as RecordAuditExport;
+  const PINS = JSON.parse(readFileSync(new URL('./fixtures/es384-successor/pins.json', import.meta.url), 'utf8')) as Record<string, { ed25519: string; es384: string }>;
+
+  it('reads trusted under each pin and unanchored with none, as before', () => {
+    for (const [name, pins] of Object.entries(PINS)) {
+      expect(verifyExport(read(name)).verdict).toBe('unanchored');
+      for (const anchors of [[pins.ed25519], [pins.es384], [pins.ed25519, pins.es384]]) {
+        const result = verifyExport(read(name), { trustAnchors: anchors });
+        expect(result.verdict).toBe('trusted');
+        expect(result.uncomputable).toEqual({ count: 0, algorithms: [], consequences: [] });
+      }
+    }
   });
 });

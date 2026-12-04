@@ -8,12 +8,13 @@
  * also build on. This module maps the SDK's `RecordAuditExport` response type
  * onto the core's structural input and re-exports the option and result types
  * so `@agledger/sdk/verify` keeps a stable surface. Beside `verifyExport` it
- * re-exports the four values a caller needs to read a document and a result
+ * re-exports the five values a caller needs to read a document and a result
  * without catching an exception: `auditVaultExportKind` and
  * `NOT_A_RECORD_EXPORT` say what a document that is not a record's audit
  * export is, `pinPredatesDetail` words the result of a pin from before the
- * Server moved to ML-DSA, and `unverifiableDetail` words an `'unverifiable'`
- * result.
+ * Server moved to ML-DSA, `unverifiableDetail` words an `'unverifiable'`
+ * result, and `uncomputableNote` the line a `'failed'` one shows for the
+ * checks this host could not compute.
  *
  * Format version 2.0: each entry carries a canonical COSE_Sign1 (RFC 9052 §4.4,
  * tag 18) envelope over an in-toto v1 Statement payload. The chain links via
@@ -22,7 +23,7 @@
  */
 import { verifyAuditExport } from '@agledger/verify-core';
 
-export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail, unverifiableDetail } from '@agledger/verify-core';
+export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail, uncomputableNote, unverifiableDetail } from '@agledger/verify-core';
 import type { VerifyExportOptions, VerifyExportResult } from '@agledger/verify-core';
 import type { RecordAuditExport } from '../types.js';
 
@@ -139,15 +140,19 @@ export type {
  * and `'failed'` otherwise, except for two pinned runs that fail only on the
  * pin, which are `'unanchored'` with `valid` false: one whose pin reaches none
  * of the export's keys while the export verifies without it (another Server's
- * pin), and one whose pin predates the move to ML-DSA (above). A result whose
- * every failure is a signature under an algorithm this build supports and this
- * host refused to compute (`CHAIN_UNSUPPORTED_ALGORITHM`: Ed25519 on a host
- * whose OpenSSL FIPS provider is active, ML-DSA on a Node.js build without it)
- * is `'unverifiable'`, with `valid` false and every failure still listed:
- * nothing was found wrong and nothing was verified. The verdict is reserved
- * for a refusal the verifier establishes on this host by its own known-answer
- * test, so a key of a type this build cannot compute, which the export alone
- * asserts, keeps the result `'failed'`.
+ * pin), and one whose pin predates the move to ML-DSA (above). A result that
+ * would be valid had the signature checks this host refused, under algorithms
+ * this build supports (Ed25519 on a host whose OpenSSL FIPS provider is
+ * active, ML-DSA on a Node.js build without it), verified is
+ * `'unverifiable'`, with `valid` false and every failure still listed:
+ * nothing was found wrong and nothing was verified. Findings that follow from
+ * those checks (under an Ed25519 pin, the closures and entries the walk could
+ * not reach past it) are named in `uncomputable.consequences`. The verdict is
+ * reserved for a refusal the verifier establishes on this host by its own
+ * known-answer test, so a check under a key of a type this build cannot
+ * compute, which the export alone asserts, keeps the result `'failed'`. On a
+ * `'failed'` result, `brokenAt` is the first failure that is not a check this
+ * host or build could not compute.
  * `result.uncomputable` counts those signature checks and names the algorithms
  * behind them, and `unverifiableDetail(result.uncomputable)` is the sentence
  * to show; re-run on a host whose runtime computes the algorithm. Anything

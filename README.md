@@ -512,16 +512,22 @@ Read `result.verdict` (`'trusted'`, `'unanchored'`, `'unverifiable'` or
 `'failed'`) rather than `result.valid` alone: a valid result with no
 `trustAnchors` is `'unanchored'`, which is not a trusted verdict.
 
-`'unverifiable'` means every failure is a signature under an algorithm this
-build supports and this host refused to compute (`CHAIN_UNSUPPORTED_ALGORITHM`):
-an Ed25519 signature on a host whose OpenSSL FIPS provider is active, or an
-ML-DSA one on a Node.js build without ML-DSA. Nothing was found wrong and
-nothing was verified; `valid` is false and every failure is still listed. The
-verdict is reserved for a refusal the verifier establishes on this host by its
-own known-answer test, which nothing in the export can change, so on a host
-that computes every algorithm the verifier supports no export reads
-`'unverifiable'`. A key of a type this build cannot compute is asserted by the
-export alone, and the verdict stays `'failed'`. `unverifiableDetail(result.uncomputable)` (exported from
+`'unverifiable'` means this host refused signature checks under an algorithm
+the verifier supports (an Ed25519 signature on a host whose OpenSSL FIPS
+provider is active, or an ML-DSA one on a Node.js build without ML-DSA), and
+the export would be valid if the checks this host refused had verified.
+Nothing was found wrong and nothing was verified; `valid` is false and every
+failure is still listed, including findings that follow from those checks
+(under the Ed25519 pin of a Server that moved to ES384, the closures and
+entries the walk could not reach past it), whose codes
+`result.uncomputable.consequences` names. The verdict is reserved for a
+refusal the verifier establishes on this host by its own known-answer test,
+which nothing in the export can change, so on a host that computes every
+algorithm the verifier supports no export reads `'unverifiable'`. A check
+under a key of a type this build cannot compute is asserted by the export
+alone, and the verdict stays `'failed'`. On a `'failed'` result `brokenAt` is
+the first failure that is not a check this host could not compute, and
+`uncomputableNote(result.uncomputable)` is the line to show for those. `unverifiableDetail(result.uncomputable)` (exported from
 `@agledger/sdk/verify`) is the sentence to show, and the remedy is to verify
 the same export on a host whose runtime computes the algorithm. Anything else
 failing beside them makes the verdict `'failed'`.
