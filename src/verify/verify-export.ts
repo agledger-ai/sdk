@@ -2,8 +2,9 @@
  * Offline verification of an AGLedger record audit export.
  *
  * Thin adapter over `@agledger/verify-core`: the single shared verification
- * core (COSE_Sign1 / RFC 9052 hash-chain walk, Ed25519 or ES256, and the
- * signed key-statement walk) that the CLI, MCP server, and `@agledger/verify`
+ * core (COSE_Sign1 / RFC 9052 hash-chain walk, ML-DSA, ES384, ES256 or
+ * Ed25519, the signed key-statement walk and the history seal) that the CLI,
+ * MCP server, and `@agledger/verify`
  * also build on. This module maps the SDK's `RecordAuditExport` response type
  * onto the core's structural input and re-exports the option and result types
  * so `@agledger/sdk/verify` keeps a stable surface.
@@ -79,6 +80,22 @@ export type {
  * fails `CHAIN_EVIDENCE_BINDING_MISMATCH`. `result.evidenceBinding` counts
  * them; an encrypted-mode completion is `clientHashed`, not re-bound.
  *
+ * When a Server retires an Ed25519, ES256 or ES384 vault key from a process
+ * that signs with ML-DSA, it writes a history seal: an ML-DSA signature over
+ * one Merkle leaf per chain, each that chain's tip at the retirement. An
+ * export carries every seal in `exportMetadata.historySeals`, each with this
+ * record chain's inclusion proof. When `trustAnchors` reach an ML-DSA key (pin
+ * the newest one: the walk reaches every key before it), every entry a
+ * classical key signed is held to the seal covering that key: at or below the
+ * sealed position (`HISTORY_SEAL_EXCEEDED`), with the entry at that position
+ * the one the seal names and the seal verifying under an anchored ML-DSA key
+ * (`HISTORY_SEAL_INVALID`), and with a leaf for this chain
+ * (`HISTORY_SEAL_MISSING_CHAIN`). `result.historySeal` counts the sealed and
+ * unsealed entries, and `result.optionalChecks.history_seal` is `'applied'`.
+ * A classical key no seal covers leaves its entries valid and unsealed:
+ * `historySeal.unsealedKeys` names each with what seals it (retire the key on
+ * the Server and export again), and the verdict is `'unanchored'`.
+ *
  * The chain's length is held to the two counts the export states: fewer
  * entries than `exportMetadata.expectedEntries` (the record's latest
  * checkpoint position) fails `CHECKPOINT_ROW_MISSING`, and fewer than
@@ -95,9 +112,9 @@ export type {
  * `trustAnchors`, a run in which no signature verified under an anchored key
  * (an export of unsigned history, say) is `'no_anchored_signature'`, and is no
  * more trusted. `result.verdict` says it in one word: `'trusted'` only when
- * `valid` is true and `keyTrust.status === 'walked'`, `'unanchored'` for a
- * valid result on `'no_anchor'` or `'no_anchored_signature'`, and `'failed'`
- * otherwise. Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
+ * `valid` is true, `keyTrust.status === 'walked'` and no entry is unsealed
+ * (`historySeal.unsealed === 0`), `'unanchored'` for any other valid result,
+ * and `'failed'` otherwise. Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
  * Server's key; `keyTrust.anchoredFromPinned` says whether it matches one of
  * your anchors, and it never counts as an anchor itself.
  *

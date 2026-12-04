@@ -560,7 +560,17 @@ statements the export carries from it:
   given carries another instant; one at an earlier instant draws no finding on
   the window and is in `result.keyTrust.notes`, though entries the key signed
   after that instant still fail. The listing is the Server's unsigned word, so
-  confirm the instant with its operator before passing that entry.
+  confirm the instant with its operator before passing that entry;
+- when the walk reaches an ML-DSA key, every entry an Ed25519, ES256 or ES384
+  key signed is held to the history seal an ML-DSA key signed at that key's
+  retirement (`exportMetadata.historySeals`): at or below the sealed position
+  (`HISTORY_SEAL_EXCEEDED`), with the sealed entry the one the chain holds and
+  the seal verifying under an anchored ML-DSA key (`HISTORY_SEAL_INVALID`).
+  `result.historySeal` counts sealed and unsealed entries. A classical key no
+  seal covers leaves its entries valid but unsealed, the verdict
+  `'unanchored'`, and `historySeal.unsealedKeys` says what seals it: retire the
+  key on the Server and export again. Pin the newest ML-DSA vault key: from it
+  the walk reaches every key before it.
 
 Without `trustAnchors`, `result.keyTrust.status` is `'no_anchor'` and
 `result.optionalChecks.key_anchoring` is `'skipped_no_input'`. `valid` can
@@ -568,7 +578,8 @@ still be true; it then says the chain is intact against keys nobody pinned.
 With `trustAnchors`, a run in which no signature verified under an anchored
 key, as for an export of unsigned history, is `'no_anchored_signature'`, and is
 no more trusted. Treat both alike as unanchored, and a chain as trusted only
-when `verdict` is `'trusted'` (`valid` is true and `keyTrust.status` is `'walked'`). The export's `exportMetadata.anchoredFrom` names the Server's own
+when `verdict` is `'trusted'` (`valid` is true, `keyTrust.status` is `'walked'`
+and `historySeal.unsealed` is 0). The export's `exportMetadata.anchoredFrom` names the Server's own
 key; `keyTrust.anchoredFromPinned` says whether it is one of your anchors, and
 it never counts as one.
 

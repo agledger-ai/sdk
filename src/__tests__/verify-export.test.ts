@@ -442,3 +442,36 @@ describe('verifyExport with a peer federation key history', () => {
     );
   });
 });
+
+describe('verifyExport: the history seal', () => {
+  // An Ed25519 key signs every entry and an ML-DSA-65 key succeeds it. In
+  // sealed.json the ML-DSA key retired the Ed25519 key and wrote the seal; in
+  // unsealed.json the Ed25519 key is not retired yet.
+  const fixture = (name: string) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/history-seal/${name}`, import.meta.url), 'utf8')) as { trustAnchor: string; export: RecordAuditExport };
+
+  it('carries historySeal and optionalChecks.history_seal, idle without an ML-DSA pin', () => {
+    const result = verifyExport(makeExport(makeKeypair()));
+    expect(result.historySeal).toEqual({ sealed: 0, unsealed: 0, unsealedKeys: [] });
+    expect(result.optionalChecks.history_seal).toBe('skipped_no_input');
+    expectTypeOf(result.historySeal.unsealedKeys).toEqualTypeOf<Array<{ keyId: string; detail: string }>>();
+  });
+
+  it('a sealed export reads trusted from the ML-DSA pin', () => {
+    const fx = fixture('sealed.json');
+    const result = verifyExport(fx.export, { trustAnchors: [fx.trustAnchor] });
+    expect(result.verdict).toBe('trusted');
+    expect(result.historySeal).toEqual({ sealed: 3, unsealed: 0, unsealedKeys: [] });
+    expect(result.optionalChecks.history_seal).toBe('applied');
+  });
+
+  it('a key no seal covers leaves the entries valid and the verdict unanchored', () => {
+    const fx = fixture('unsealed.json');
+    const result = verifyExport(fx.export, { trustAnchors: [fx.trustAnchor] });
+    expect(result.valid).toBe(true);
+    expect(result.verdict).toBe('unanchored');
+    expect(result.historySeal.unsealed).toBe(3);
+    expect(result.historySeal.unsealedKeys).toHaveLength(1);
+    expect(result.historySeal.unsealedKeys[0]!.detail).toContain('Retire it on the Server');
+  });
+});
