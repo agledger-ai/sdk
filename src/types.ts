@@ -4301,6 +4301,8 @@ export interface ConformanceResponse {
      * the per-entry inclusion proofs.
      */
     vaultSigningCadence?: 'per-entry' | 'batched' | (string & {});
+    /** True when the Server process runs with the OpenSSL FIPS provider active. An ES384 key signs the same under either provider, so `signingAlgorithms` alone does not say whether the provider is loaded. */
+    fipsMode?: boolean;
     /** Under the `batched` cadence: the longest, in milliseconds, an entry waits for its batch head. A Record whose `signedStatement.attestation.state` is `pending_batch` reads `signed` about this long after it was written. */
     vaultBatchMaxWaitMs?: number;
     /** Under the `batched` cadence: the most entries one batch head attests. A batch that fills is signed without waiting out `vaultBatchMaxWaitMs`. */
