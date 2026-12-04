@@ -93,9 +93,10 @@ function parseCalls(): Call[] {
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
     const src = readFileSync(resolve(dir, file), 'utf8');
     // `name(...signature...): Promise<Page<T>> {` or `: AsyncGenerator<T>`, then
-    // the first getPage/paginate call inside it.
+    // the first getPage/paginate call inside it. `T` may itself be generic
+    // (`AsyncGenerator<Record<string, unknown>, void, undefined>`).
     const sigRe =
-      /(\w+)\(([^)]*)\)\s*:\s*(?:Promise<Page<[^>]+>>|AsyncGenerator<[^>]+>)\s*\{([\s\S]*?)\n {2}\}/g;
+      /(\w+)\(([^)]*)\)\s*:\s*(?:Promise<Page<[^{]+?>>|AsyncGenerator<[^{]+?>)\s*\{([\s\S]*?)\n {2}\}/g;
     for (const m of src.matchAll(sigRe)) {
       const [, method, signature, body] = m;
       const call = body.match(/this\.http\.(?:getPage|paginate)<[^>]+>\(\s*([^,]+),\s*([^,]+),/);
@@ -103,7 +104,8 @@ function parseCalls(): Call[] {
       if (call[2].trim().startsWith('undefined')) continue;
       const rawPath = call[1].trim().replace(/^path(?=`)/, '').replaceAll(/^[`']|[`']$/g, '');
       const path = rawPath.replaceAll(/\$\{[^}]+\}/g, '{}');
-      const params = signature.match(/params\??:\s*([\w]+)/);
+      // `params?: Omit<XParams, 'cursor'>` advertises XParams' paging less the omitted keys.
+      const params = signature.match(/params\??:\s*(?:Omit<\s*)?(\w+)/);
       if (!params) continue;
       out.push({ file, method, path, paramsType: params[1] });
     }

@@ -369,6 +369,11 @@ export interface TypeSchema {
   latestVersion?: number;
   status?: SchemaVersionStatus;
   /**
+   * Whether this version is retired on its own (`schemas.disableVersion()`).
+   * A retired version stays DISABLED through a type-level enable.
+   */
+  versionDisabled?: boolean;
+  /**
    * Publisher label of the registration that answered this read. `local` for
    * Server-authored types, anything else for file-imported ones.
    *
@@ -643,9 +648,35 @@ export interface SchemaPreviewInput {
 }
 
 /** Result of a schema preview or validation. */
+/** One side (record or completion schema) of a preview's compatibility check. */
+export interface SchemaCompatibilitySide {
+  compatible: boolean;
+  /** Each change, with the direction it breaks in `breaksBackward` and `breaksForward`. */
+  changes: SchemaDiffChange[];
+}
+
+/** `compiled` on a schema preview: what registration would compile, and its compatibility check. */
+export interface SchemaPreviewCompiled {
+  recordProperties?: string[];
+  recordRequired?: string[];
+  completionProperties?: string[];
+  completionRequired?: string[];
+  ruleIds?: string[];
+  fieldMappingCount?: number;
+  /**
+   * The check against the version this one would follow, under that version's
+   * `compatibilityMode`. Null when there is no earlier version, and when the
+   * body repeats the latest one (`unchanged`).
+   */
+  compatibilityCheck?: { record: SchemaCompatibilitySide; completion: SchemaCompatibilitySide } | null;
+  /** The version registration would assign. */
+  estimatedVersion?: number;
+  [key: string]: unknown;
+}
+
 export interface SchemaPreviewResult {
   valid: boolean;
-  compiled?: Record<string, unknown>;
+  compiled?: SchemaPreviewCompiled;
   errors?: SchemaPreviewError[];
   warnings?: SchemaKeywordWarning[];
   /**
@@ -703,6 +734,8 @@ export interface SchemaPreviewError {
   code: string;
   message: string;
   path?: string;
+  /** How to correct this error, where it has a specific remedy. Every `COMPATIBILITY` error carries one. */
+  recoveryHint?: string;
 }
 
 /** Result of diffing two schema versions. */
@@ -1403,7 +1436,7 @@ export interface RecordRow {
   coSignRequired?: boolean | null;
   /** Co-signature state, or null when co-sign is not configured. */
   coSignStatus?: CoSignStatus | null;
-  /** The counterparty Server's counter-signature from the most recent successful co-sign (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), verifiable offline against the counterparty's federation key. Null when co-sign is not configured or not yet completed. */
+  /** The counterparty Server's counter-signature from the most recent successful co-sign (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with), verifiable offline against the counterparty's federation key. Null when co-sign is not configured or not yet completed. */
   counterSignature?: string | null;
   /** Settlement Signal projected onto the Record (SETTLE/HOLD/RELEASE), or null until a terminal verdict produces one. */
   settlementSignal?: SettlementSignalSummary | null;
@@ -1696,7 +1729,7 @@ export interface SettlementSignalSummary {
   idempotencyKey: string | null;
   /** Co-signature state of the signal, or null. */
   coSignStatus?: CoSignStatus | null;
-  /** The counterparty Server's counter-signature on the signal (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), or null. */
+  /** The counterparty Server's counter-signature on the signal (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with), or null. */
   counterSignature?: string | null;
   /** ISO 8601 expiry of the signal, or null. */
   validUntil?: string | null;
@@ -2117,6 +2150,13 @@ export interface BatchGetRecordsResult {
    * caller cannot see it. The two are not distinguished.
    */
   notFound?: string[];
+  /**
+   * Present when the read was logged on the read-transparency chain (an
+   * org-admin or platform key): one entry per distinct Record in `data`, each
+   * the `recordRead` completion `records.get()` returns for the same read.
+   * Absent for a caller whose read writes no leaf.
+   */
+  recordReads?: Array<{ recordId: string; recordRead: RecordReadCompletion }>;
   nextSteps: NextStep[];
 }
 
@@ -2471,7 +2511,10 @@ export interface DisputeAutoReadjudication {
    * completion to re-grade. `type_not_resolved`: the registration the Record was
    * judged under could not be resolved. `principal_mode_no_readjudication`: the
    * verdict was the principal's judgment call, which rules cannot re-grade.
-   * `type_has_no_rules`: the Type registers no gate rules. In every case the
+   * `type_has_no_rules`: the Type registers no gate rules.
+   * `accept_no_readjudication`: the re-check was otherwise eligible and the
+   * disputed verdict was an accept (a FULFILLED or REMEDIATED Record), which
+   * a re-check with wider bands would only pass again. In every case the
    * dispute is in `EVIDENCE_WINDOW` and the principal resolves it.
    */
   reason?:
@@ -2617,10 +2660,12 @@ export type WebhookEventType =
  * tier: RFC 9421 HTTP Message Signatures over the Server vault key, verifiable
  * against `/v1/verification-keys` with no shared secret, all through the same
  * `verifyRfc9421` call. The value is the RFC 9421 name of the Server's active
- * vault key: `ml-dsa-87` on the stock key, `ecdsa-p384-sha384` on a FIPS-mode
- * Server, `ml-dsa-65` under an ML-DSA-65 key. `ed25519` and
- * `ecdsa-p256-sha256` appear only on a subscription created under a key of
- * that algorithm while no vault key is loaded. A Server answers 422 to any
+ * vault key. From Server 4.0.0 that key is ML-DSA-87 (`ml-dsa-87`, the
+ * default), ES384 (`ecdsa-p384-sha384`, what a FIPS-mode Server generates) or
+ * ML-DSA-65 (`ml-dsa-65`). `ed25519` and `ecdsa-p256-sha256` name the keys a
+ * Server before 4.0.0 signed with; a Server from 4.0.0 reports one only on a
+ * subscription created under such a key while it has no vault key loaded. A
+ * Server answers 422 to any
  * asymmetric name other than its active key's, and its `recoveryHint` names
  * the one to send.
  */
@@ -2727,9 +2772,9 @@ export interface WebhookDelivery {
   attemptNumber: number;
   responseStatus: number | null;
   responseBody: string | null;
-  /** Signature sent with the delivery: the `X-AGLedger-Signature` value for hmac subs, or the RFC 9421 `Signature` header value for ed25519 subs. */
+  /** Signature sent with the delivery: the `X-AGLedger-Signature` value for hmac subs, or the RFC 9421 `Signature` header value for an asymmetric subscription. */
   signature: string | null;
-  /** Raw JSON body sent: the exact bytes covered by the signature (HMAC input for hmac, Content-Digest for ed25519). */
+  /** Raw JSON body sent: the exact bytes covered by the signature (HMAC input for hmac, the Content-Digest input for an asymmetric subscription). */
   requestBody: string | null;
   nextRetryAt: string | null;
   createdAt: string;
@@ -2741,7 +2786,7 @@ export interface WebhookDelivery {
    */
   idempotencyKey?: string | null;
   /**
-   * The RFC 9421 `Signature-Input` header sent with an ed25519 delivery,
+   * The RFC 9421 `Signature-Input` header sent with an asymmetric delivery,
    * verbatim. With `requestBody`, `idempotencyKey` and `signature` it rebuilds
    * the signature base. Null on an hmac delivery and on an attempt refused
    * before a request was built.
@@ -5481,11 +5526,58 @@ export interface AuditVaultExportParams {
 }
 
 
+/**
+ * One vendor capability on an agent card, in the A2A v1.0 `AgentExtension`
+ * shape. The Server's own extensions have `uri`s under
+ * `https://agledger.ai/a2a/ext/`; two of them carry `params`, typed as
+ * {@link AgentCardActionsParams} and {@link AgentCardSchemaManagementParams}.
+ */
+export interface AgentCardExtension {
+  uri: string;
+  description?: string;
+  required?: boolean;
+  params?: Record<string, unknown>;
+}
+
+/** `params` of the `https://agledger.ai/a2a/ext/actions/v1` extension: the SendMessage intent catalogue. */
+export interface AgentCardActionsParams {
+  /** Every SendMessage action this Server takes. */
+  actions: Array<{ action: string; alias?: string; summary: string }>;
+  /**
+   * The record verbs SendMessage does not take, each with the REST route that
+   * makes it. A SendMessage naming one is refused with `-32602` and a
+   * `recoveryHint` naming the route.
+   */
+  restOnly?: Array<{ action: string; route: string; summary: string }>;
+  /** Which credential the `restOnly` routes take. */
+  restOnlyCredential?: string;
+}
+
+/** `params` of the `https://agledger.ai/a2a/ext/schema-management/v1` extension: the schema registry surface. */
+export interface AgentCardSchemaManagementParams {
+  /** One entry per route under `/v1/schemas`. */
+  operations: Array<{ operation: string; method: string; path: string; summary: string }>;
+  /** The dry run to call before registering: `POST /v1/schemas/preview`. */
+  dryRun: string;
+  /** How federation peers compare schema equality: by manifest digest, not name. */
+  digestComparison: string;
+}
+
 export interface AgentCard {
   name: string;
   description?: string;
   url: string;
-  capabilities?: Record<string, unknown>;
+  /**
+   * The A2A capability flags and `extensions`, where every capability the
+   * Server defines rides as an {@link AgentCardExtension}.
+   */
+  capabilities?: {
+    streaming?: boolean;
+    pushNotifications?: boolean;
+    stateTransitionHistory?: boolean;
+    extensions?: AgentCardExtension[];
+    [key: string]: unknown;
+  };
   authentication?: Record<string, unknown>;
   skills?: Array<{
     id: string;
@@ -5749,7 +5841,7 @@ export interface StateTransitionResult {
   ack: true;
   state: string;
   serverTimestamp: string;
-  /** The receiving Server's signature under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0); an empty string when that Server holds no federation key. */
+  /** The receiving Server's signature under its federation key (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with); an empty string when that Server holds no federation key. */
   serverSignature: string;
   /** False when the receiving Server acknowledged the transition without applying it; `reason` says why. */
   applied: boolean;
@@ -5777,10 +5869,11 @@ export interface RelaySignalParams {
   /** The principal's verdict, or null when the signal carries none. Required, so send null explicitly. */
   outcome: FederationVerdict | null;
   /**
-   * Bilateral co-sign attachment: the signature, in the form of the
-   * counterparty's federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0),
-   * that the counterparty Server's `POST /federation/v1/co-sign-requests`
-   * returned over the canonical co-sign payload. Any other form is a 400.
+   * Bilateral co-sign attachment: the signature the counterparty Server's
+   * `POST /federation/v1/co-sign-requests` returned over the canonical co-sign
+   * payload, under its federation key as base64url without padding: 6170
+   * characters for ML-DSA-87 (the default), 128 for ES384 (a FIPS-mode
+   * Server), as the P1363 `r||s` with low S. Any other form is a 400.
    */
   counterSignature?: string;
   schemaRef: FederationSchemaRef;
@@ -5813,7 +5906,7 @@ export interface RelaySignalParams {
 /** Result of a signal relay. */
 export interface SignalRelayResult {
   relayed: true;
-  /** The receiving Server's signature under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0); an empty string when that Server holds no federation key. */
+  /** The receiving Server's signature under its federation key (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with); an empty string when that Server holds no federation key. */
   serverSignature: string;
   serverTimestamp: string;
   /** False when the receiving Server acknowledged the signal without applying it; `reason` says why. */
@@ -5847,10 +5940,45 @@ export interface SubmitCoSignRequestParams {
 /** Result of a co-sign request. */
 export interface CoSignRequestResult {
   coSigned: true;
-  /** The receiving Server's counter-signature over the Settlement Signal: 128 lowercase hex characters. */
+  /**
+   * The receiving Server's counter-signature under its federation key, as
+   * base64url without padding: 6170 characters for ML-DSA-87 (the default),
+   * 128 for ES384 (a FIPS-mode Server), as the P1363 `r||s` with low S. It
+   * covers `agledger.federation.co-sign.v1:` followed by the RFC 8785 (JCS)
+   * form of the co-sign claim, with `state` as this answer reports it.
+   */
   counterSignature: string;
   serverTimestamp: string;
+  /**
+   * The `state` the counter-signature covers: the receiver's own status for
+   * the record. Equal to the request's `state` unless `stateCompared` is
+   * false. A cached answer from before the receiver sent the field may lack
+   * it; its signature then covers the request's `state`.
+   */
+  state?: string;
+  /**
+   * True when the receiver compared the request's `state` with its own and
+   * they matched. False when it holds the record at a different terminal
+   * status and counter-signed with that status instead, which it does only for
+   * a request sent with `heldState: 'accept'`. Verify the Settlement Signal
+   * carrying this counter-signature with that same status.
+   */
+  stateCompared?: boolean;
   nextSteps?: NextStep[];
+}
+
+/** Request options of `federation.submitCoSignRequest()`. */
+export interface CoSignRequestOptions extends RequestOptions {
+  /**
+   * Sent as the `x-agledger-co-sign-held-state` header. `'accept'` says the
+   * sender verifies a counter-signature over the status the receiver holds: a
+   * receiver holding the record at a terminal status other than the asserted
+   * one then counter-signs with its own status (`stateCompared: false`)
+   * instead of refusing the request as a state mismatch. The receiver decides
+   * that case from its own record; the header grants nothing, and the
+   * transport signature does not cover it.
+   */
+  heldState?: 'accept';
 }
 
 
@@ -5892,7 +6020,7 @@ export interface DisputeProtocolResult {
   applied: boolean;
   /** Why the receiver did not apply it, when `applied` is false. */
   reason?: 'peer_unbound' | 'org_deactivated' | 'same_state' | (string & {});
-  /** The receiver's signature over the acknowledgement under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), or an empty string when that Server holds no federation key. */
+  /** The receiver's signature over the acknowledgement under its federation key (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with), or an empty string when that Server holds no federation key. */
   serverSignature: string;
   serverTimestamp: string;
   /** The schema the receiver resolved the message against. */
@@ -8226,9 +8354,68 @@ export interface SchemaChainExport {
  * back short or empty with `hasMore: true`; `heldBack` says that is why, and
  * `retryAfterSeconds` how long to wait before sending `nextCursor` again.
  */
+/**
+ * One entry of `compliance.exportAuditVault()`: a chain entry of any Record,
+ * of the platform-ops chain or of a schema chain, flat rather than under
+ * `integrity` as on a per-Record export. `entryType` is open: the platform-ops
+ * chain carries entry types such as `AGENT_CREATED` and
+ * `AGENT_IDENTITY_BINDING_CHANGED` (an operator creating an agent or changing
+ * the IdP subject it authenticates as) beside the Record lifecycle ones.
+ */
+export interface AuditVaultExportEntry {
+  id?: string;
+  recordId?: string;
+  entryType?: string;
+  /** Auditor-readable label for `entryType`. Display projection, not signature-covered. */
+  humanReadableLabel?: string;
+  /** Denormalized predicate view, rebuilt at read time from the signed envelope. Verify `coseSign1`, not this. */
+  payload?: Record<string, unknown>;
+  /** sha256 of the canonical COSE_Sign1 envelope bytes. */
+  payloadHash?: string;
+  previousHash?: string | null;
+  chainPosition?: number;
+  /** Base64 canonical COSE_Sign1 (RFC 9052) envelope. */
+  coseSign1?: string;
+  signingKeyId?: string | null;
+  actorId?: string | null;
+  actorRole?: 'admin' | 'agent' | 'platform' | null;
+  actorOwnerId?: string;
+  actorDisplayName?: string | null;
+  actorOwnerType?: 'agent' | 'org' | 'platform' | null;
+  actorOidcIss?: string | null;
+  actorOidcSub?: string | null;
+  actorOidcSynthesized?: boolean;
+  /**
+   * The entry's inclusion proof in a signed batch head, on an entry written
+   * under the batched signing cadence once a head in
+   * `exportMetadata.batchHeads` covers it. A batched entry without it is
+   * pending, not verified.
+   */
+  batch?: AuditEntryBatchProof;
+  /** True when the Server decoded `coseSign1` and projected the signed predicate into `payload`. */
+  coseSign1Decoded?: boolean;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+/** `exportMetadata` of `compliance.exportAuditVault()`: the keys the page's entries verify under. */
+export interface AuditVaultExportMetadata {
+  exportFormatVersion?: string;
+  canonicalization?: string;
+  signingPublicKey?: string | null;
+  signingPublicKeys?: Record<string, string>;
+  signingKeyWindows?: Record<string, unknown>;
+  signingKeyStatements?: Record<string, unknown>;
+  /** `sha256:<hex>` of the SPKI of the key the exporting process signs with. Compare it with a pin taken out of band. */
+  anchoredFrom?: string | null;
+  /** The signed batch heads covering this page's batched entries. */
+  batchHeads?: VaultBatchHead[];
+  [key: string]: unknown;
+}
+
 export interface AuditVaultExportPage {
-  data: Array<Record<string, unknown>>;
-  exportMetadata: Record<string, unknown>;
+  data: AuditVaultExportEntry[];
+  exportMetadata: AuditVaultExportMetadata;
   chainMetadata: Record<string, unknown>;
   verificationGuide: Record<string, unknown>;
   hasMore: boolean;

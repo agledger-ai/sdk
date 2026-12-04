@@ -10,6 +10,7 @@ import type {
   AuditStreamParams,
   AuditStreamResult,
   AuditVaultExportParams,
+  AuditVaultExportEntry,
   AuditVaultExportPage,
   AutoPaginateOptions,
   SchemaChainExport,
@@ -114,8 +115,8 @@ export class ComplianceResource {
   exportAuditVaultAll(
     params?: Omit<AuditVaultExportParams, 'cursor'>,
     options?: RequestOptions & AutoPaginateOptions,
-  ): AsyncGenerator<Record<string, unknown>, void, undefined> {
-    return this.http.paginate<Record<string, unknown>>('/v1/audit-vault/export', params, options);
+  ): AsyncGenerator<AuditVaultExportEntry, void, undefined> {
+    return this.http.paginate<AuditVaultExportEntry>('/v1/audit-vault/export', params, options);
   }
 
   /**

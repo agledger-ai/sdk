@@ -30,7 +30,14 @@ export class ReferencesResource {
     return this.http.paginate<ReferenceLookupMatch>('/v1/references', params as unknown as Record<string, unknown>, options);
   }
 
-  /** Add external references to a Record. Append-only. */
+  /**
+   * Add external references to a Record. Append-only; a reference already on
+   * the Record (same system, refType and refId) is ignored. The call carries an
+   * `Idempotency-Key` (pass `options.idempotencyKey` to choose it): a resend
+   * under the same key within 7 days answers with the stored response, and
+   * while the first request is still running it answers 409
+   * `IDEMPOTENCY_KEY_IN_FLIGHT`, which this client retries.
+   */
   addRecordReferences(recordId: string, references: EntityReferenceInput[], options?: RequestOptions): Promise<EntityReferencesResult> {
     return this.http.post<EntityReferencesResult>(path`/v1/records/${recordId}/references`, { references }, options);
   }

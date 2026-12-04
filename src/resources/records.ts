@@ -219,7 +219,7 @@ export class RecordsResource {
     return this.http.post<BulkCreateResult>('/v1/records/bulk', { records }, options);
   }
 
-  /** Fetch multiple Records by ID in a single request (max 100). Results returned in request order; missing/inaccessible IDs are omitted. */
+  /** Fetch multiple Records by ID in a single request (max 100). Results returned in request order; ids that return no Record are listed in `notFound`. */
   batchGet(ids: string[], options?: RequestOptions): Promise<BatchGetRecordsResult> {
     if (ids.length === 0 || ids.length > 100) {
       throw new RangeError(`batchGet requires 1–100 IDs, got ${ids.length}`);

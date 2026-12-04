@@ -251,8 +251,8 @@ export function verifySignature(
 //
 // The asymmetric, opt-in signing tier: `signingAlg` is the RFC 9421 name of the
 // Server's ACTIVE vault key (`ml-dsa-87` on the stock key, `ecdsa-p384-sha384`
-// on a FIPS-mode Server; `ed25519` and `ecdsa-p256-sha256` appear on a Server
-// still signing under a key of those algorithms). Deliveries are signed with the
+// on a FIPS-mode Server, `ml-dsa-65` under an ML-DSA-65 key; `ed25519` and
+// `ecdsa-p256-sha256` are what a Server before 4.0.0 signed with). Deliveries are signed with the
 // Server vault key as RFC 9421 HTTP Message Signatures; the receiver verifies
 // against the published public key at GET /v1/verification-keys (matched by
 // the `keyid` parameter) and holds no secret, so it can check the Server's

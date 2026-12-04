@@ -8,6 +8,7 @@ import type {
   RelaySignalParams,
   SignalRelayResult,
   SubmitCoSignRequestParams,
+  CoSignRequestOptions,
   CoSignRequestResult,
   SubmitDisputeProtocolParams,
   DisputeProtocolResult,
@@ -59,8 +60,8 @@ export class FederationResource {
    * does not name with a 400, free-text `reason` included: the cause crosses
    * the wire as `reasonCode` and `failingRuleIds`, both required (null where
    * there is none). A `reasonCode` outside its enum, a `failingRuleIds` past
-   * its bounds, or a `counterSignature` that is not 128 lowercase hex
-   * characters is a 400; a `validUntil` outside the signal window is a 422. A
+   * its bounds, or a `counterSignature` that is not base64url of an
+   * ML-DSA-87 or ES384 signature is a 400; a `validUntil` outside the signal window is a 422. A
    * record the receiving Server created itself is refused with an opaque 404,
    * whether or not it was shared to the sender: a peer drives only the records
    * it originated.
@@ -72,12 +73,24 @@ export class FederationResource {
     return this.http.post('/federation/v1/signals', params, options);
   }
 
-  /** Request a co-signature on a federated artifact. */
+  /**
+   * Ask a counterparty Server to counter-sign a Settlement Signal over its
+   * canonical co-sign payload. `state` is the terminal status the firing
+   * Server asserts; the receiver compares it with its own record. With
+   * `heldState: 'accept'`, a receiver holding the record at a different
+   * terminal status counter-signs with that status and answers
+   * `stateCompared: false`, and `state` in the answer is the status the
+   * counter-signature covers.
+   */
   submitCoSignRequest(
     params: SubmitCoSignRequestParams,
-    options?: RequestOptions,
+    options?: CoSignRequestOptions,
   ): Promise<CoSignRequestResult> {
-    return this.http.post('/federation/v1/co-sign-requests', params, options);
+    const { heldState, ...rest } = options ?? {};
+    const sent = heldState === undefined
+      ? rest
+      : { ...rest, headers: { ...rest.headers, 'x-agledger-co-sign-held-state': heldState } };
+    return this.http.post('/federation/v1/co-sign-requests', params, sent);
   }
 
   /** Submit a dispute-protocol message to a federated counterparty. */

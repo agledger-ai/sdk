@@ -431,8 +431,10 @@ key: `'ml-dsa-87'` by default, `'ecdsa-p384-sha384'` on a FIPS-mode Server,
 signed with that key. The receiver holds no secret and verifies against the
 Server's published public key, so it can check the Server's signature on its
 own. Settlement-event subscriptions default to this when the Server has a
-vault signing key. The wire `alg` is the Server's active key's; `verifyRfc9421`
-handles every one, and `ed25519` and `ecdsa-p256-sha256` deliveries too.
+vault signing key. The wire `alg` is the Server's active key's, and from
+Server 4.0.0 that key is ML-DSA-87, ES384 or ML-DSA-65. `verifyRfc9421`
+handles each, and also the `ed25519` and `ecdsa-p256-sha256` deliveries a
+Server before 4.0.0 signed.
 
 ```typescript
 import { verifyRfc9421, SignatureAlgorithmUnavailableError } from '@agledger/sdk/webhooks';

@@ -49,6 +49,8 @@ export type {
   SchemaTemplate,
   SchemaPreviewInput,
   SchemaPreviewResult,
+  SchemaPreviewCompiled,
+  SchemaCompatibilitySide,
   SchemaPreviewError,
   SchemaDiffResult,
   SchemaDiffChange,
@@ -335,6 +337,9 @@ export type {
 
   // A2A Protocol
   AgentCard,
+  AgentCardExtension,
+  AgentCardActionsParams,
+  AgentCardSchemaManagementParams,
   JsonRpcRequest,
   JsonRpcResponse,
 
@@ -352,6 +357,7 @@ export type {
   SignalRelayResult,
   SubmitCoSignRequestParams,
   CoSignRequestResult,
+  CoSignRequestOptions,
   SubmitDisputeProtocolParams,
   DisputeProtocolResult,
 
@@ -465,6 +471,8 @@ export type {
   CheckpointEvidence,
   SchemaChainExportParams,
   SchemaChainExport,
+  AuditVaultExportEntry,
+  AuditVaultExportMetadata,
   AuditVaultExportPage,
   FederationPeerInboundKind,
   FederationLegReason,
