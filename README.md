@@ -512,12 +512,16 @@ Read `result.verdict` (`'trusted'`, `'unanchored'`, `'unverifiable'` or
 `'failed'`) rather than `result.valid` alone: a valid result with no
 `trustAnchors` is `'unanchored'`, which is not a trusted verdict.
 
-`'unverifiable'` means every failure is a signature this host or this build
-could not compute (`CHAIN_UNSUPPORTED_ALGORITHM`): an Ed25519 signature on a
-host whose OpenSSL FIPS provider is active, an ML-DSA one on a Node.js build
-without ML-DSA, or an algorithm this build does not implement. Nothing was
-found wrong and nothing was verified; `valid` is false and every failure is
-still listed. `unverifiableDetail(result.uncomputable)` (exported from
+`'unverifiable'` means every failure is a signature under an algorithm this
+build supports and this host refused to compute (`CHAIN_UNSUPPORTED_ALGORITHM`):
+an Ed25519 signature on a host whose OpenSSL FIPS provider is active, or an
+ML-DSA one on a Node.js build without ML-DSA. Nothing was found wrong and
+nothing was verified; `valid` is false and every failure is still listed. The
+verdict is reserved for a refusal the verifier establishes on this host by its
+own known-answer test, which nothing in the export can change, so on a host
+that computes every algorithm the verifier supports no export reads
+`'unverifiable'`. A key of a type this build cannot compute is asserted by the
+export alone, and the verdict stays `'failed'`. `unverifiableDetail(result.uncomputable)` (exported from
 `@agledger/sdk/verify`) is the sentence to show, and the remedy is to verify
 the same export on a host whose runtime computes the algorithm. Anything else
 failing beside them makes the verdict `'failed'`.

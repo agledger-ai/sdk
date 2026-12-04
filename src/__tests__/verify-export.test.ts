@@ -557,15 +557,35 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
 });
 
 describe('verifyExport: signatures this build cannot compute', () => {
-  it('passes the unverifiable verdict through, with uncomputable and the sentence for it', () => {
+  it('reads failed, with uncomputable naming the build as the cause', () => {
     const result = verifyExport(makeExport(makeKeypair('ES512')));
     expect(result.valid).toBe(false);
-    expect(result.verdict).toBe('unverifiable');
+    expect(result.verdict).toBe('failed');
     expect(result.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
     expect(result.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] });
-    expect(subpath.unverifiableDetail(result.uncomputable)).toMatch(/^3 signature checks under ES512 could not be computed by this verifier build\. /);
     expectTypeOf(result.verdict).toEqualTypeOf<'trusted' | 'unanchored' | 'unverifiable' | 'failed'>();
   });
+
+  for (const type of ['x25519', 'rsa'] as const) {
+    it(`an altered export whose key is swapped for a ${type} key reads failed, unpinned`, () => {
+      const exp = makeExport(makeKeypair());
+      const last = exp.entries.at(-1)!;
+      const raw = Buffer.from(last.integrity.coseSign1, 'base64');
+      raw[raw.length - 1] = raw.at(-1)! ^ 0x01;
+      last.integrity.coseSign1 = raw.toString('base64');
+      last.integrity.payloadHash = sha256Hex(raw);
+      expect(verifyExport(exp).brokenAt?.code).toBe('CHAIN_SIGNATURE_INVALID');
+      const swapped = (type === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : generateKeyPairSync('x25519'))
+        .publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+      const meta = exp.exportMetadata as unknown as Record<string, unknown>;
+      meta.signingPublicKeys = { 'vault-key-1': swapped };
+      if (typeof meta.signingPublicKey === 'string') meta.signingPublicKey = swapped;
+      const result = verifyExport(exp);
+      expect(result.entries.filter((e) => !e.valid).every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
+      expect(result.uncomputable.algorithms).toEqual([{ algorithm: null, cause: 'build' }]);
+      expect(result.verdict).toBe('failed');
+    });
+  }
 
   it('with an entry altered beside them, is failed', () => {
     const exp = makeExport(makeKeypair('ES512'));

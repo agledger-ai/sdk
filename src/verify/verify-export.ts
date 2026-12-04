@@ -140,11 +140,14 @@ export type {
  * pin, which are `'unanchored'` with `valid` false: one whose pin reaches none
  * of the export's keys while the export verifies without it (another Server's
  * pin), and one whose pin predates the move to ML-DSA (above). A result whose
- * every failure is a signature this host or this build could not compute
- * (`CHAIN_UNSUPPORTED_ALGORITHM`: Ed25519 on a host whose OpenSSL FIPS provider
- * is active, ML-DSA on a Node.js build without it, or an algorithm this build
- * does not implement) is `'unverifiable'`, with `valid` false and every failure
- * still listed: nothing was found wrong and nothing was verified.
+ * every failure is a signature under an algorithm this build supports and this
+ * host refused to compute (`CHAIN_UNSUPPORTED_ALGORITHM`: Ed25519 on a host
+ * whose OpenSSL FIPS provider is active, ML-DSA on a Node.js build without it)
+ * is `'unverifiable'`, with `valid` false and every failure still listed:
+ * nothing was found wrong and nothing was verified. The verdict is reserved
+ * for a refusal the verifier establishes on this host by its own known-answer
+ * test, so a key of a type this build cannot compute, which the export alone
+ * asserts, keeps the result `'failed'`.
  * `result.uncomputable` counts those signature checks and names the algorithms
  * behind them, and `unverifiableDetail(result.uncomputable)` is the sentence
  * to show; re-run on a host whose runtime computes the algorithm. Anything
