@@ -42,6 +42,7 @@ Built for AGLedger Server 4.0.0. The routes and fields new in this release need 
 - `AGLedger-On-Behalf-Of` rides only the routes the Server takes it on: Record create, bulk create, update and transitions (cancel, revision, accept, reject, decline, performer response), references, verdicts, completions, disputes (open, evidence, withdraw, resolve), compliance filings and A2A. `onBehalfOf` on any other typed method now throws `ConfigurationError` before the request is sent, where the Server answered 400; `client.request()` sends it as given, so a route newer than the SDK can take it.
 - `OrgAdminRead.callerKeyId` is `string | null`: an OIDC bearer has no key, and `callerOidc` names it.
 - An `oidcCertCredential()` serves one Server. Passed to a client for a second Server, it throws `ConfigurationError` instead of handing that Server the first one's cert, which was refused and re-exchanged on every alternation. The README says to build one credential per process for each Server, since the Server budgets cert exchanges per source address.
+- **`work-context-v1` is the fifth seeded sample Type.** The README's table lists it and `RecordType` suggests it. The README's SCITT example says where the entry id comes from (the `sub` claim of the Receipt's CWT claims), and the doc comments on `scitt.keys.list()`, `VerificationKey.coseAlgorithm` and the export's `coseSign1` describe ML-DSA and ES384 keys rather than Ed25519.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 
 ## [3.2.0] - 2026-11-23

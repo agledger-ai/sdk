@@ -115,8 +115,10 @@ export class ScittKeysResource {
    * Fetch the Transparency Service's COSE_KeySet (unauthenticated).
    *
    * Returned as CBOR bytes: an array of COSE_Key maps. Each carries `kid`
-   * (label 2), `kty` (label 1), and `crv`/`x` for EdDSA (Ed25519). Use the
-   * resolved key to verify Receipts offline.
+   * (label 2), `kty` (label 1) and `alg` (label 3) with its public key: `kty` 7
+   * (AKP) and `pub` (label -1) for an ML-DSA key, the Server's default, or
+   * `kty` 2 (EC2) with `crv`/`x`/`y` for ES384. Use the resolved key to verify
+   * Receipts offline.
    */
   list(options?: RequestOptions): Promise<Uint8Array> {
     return this.http.requestBinary('GET', '/.well-known/scitt-keys', {

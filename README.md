@@ -272,7 +272,7 @@ Needs AGLedger Server 4.0.0: `records.decline` and `performerResponse`, `scitt.l
 
 There are **no built-in Types**. An org owns its entire type namespace (no reserved prefixes). A Type is a versioned JSON Schema you register that defines a Record's criteria/completion shape and gate rules; the API validates each Record server-side against it.
 
-Every new org is auto-seeded (best-effort, idempotent) with four **editable** sample Types you can use as-is, edit, rename, or delete:
+Every new org is auto-seeded (best-effort, idempotent) with five **editable** sample Types you can use as-is, edit, rename, or delete:
 
 | Seeded sample | Shape |
 |------|-------|
@@ -280,6 +280,7 @@ Every new org is auto-seeded (best-effort, idempotent) with four **editable** sa
 | `principal-gate-generic-v1` | Completion + principal-rendered verdict (pairs with Notify webhooks) |
 | `terminal-outcome-v1` | Auto-gate child of the two-record pattern (gate on `terminalState`) |
 | `delegated-workflow-v1` | Delegation-chain root; notarize-only, multi-agent via `parentRecordId` |
+| `work-context-v1` | Agent Work Context: notarize-only checkpoints under one root record, each superseding the last (`supersedesRecordId`), so a new session resumes from the current head |
 
 The canonical set for your org is always `client.schemas.list()` (empty on a fresh install if the samples were deleted). Register and manage your own Types via the Schema Development Toolkit (`client.schemas.register()`, `preview()`, `import_()`, `getManifest()`, `disable()`/`enable()`). `import_()` accepts a peer's whole `getManifest()` response and sends its `manifestDigest`, so the Server refuses a manifest that does not hash to it. Needs a Server 2.2 or later.
 
@@ -671,6 +672,8 @@ Statements (Signed Statement + Receipt(s)):
 const receipt = await client.scitt.entries.register(signedStatement);
 // COSE_Sign1 Merkle inclusion proof per draft-ietf-cose-merkle-tree-proofs-18
 
+// The Receipt names its entry: the `sub` claim (2) of the CWT claims (label 15)
+// in its protected header is the entry id.
 const transparent = await client.scitt.entries.get(entryId);
 // Transparent Statement: Signed Statement with one or more Receipts embedded
 

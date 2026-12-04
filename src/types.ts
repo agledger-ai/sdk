@@ -307,12 +307,13 @@ export interface BulkCreateResult {
  *
  * The API ships NO built-in contract types: your org owns its entire type
  * namespace and you register your own via the Schema Development Toolkit
- * (`POST /v1/schemas`). Every new org is auto-seeded with four example
+ * (`POST /v1/schemas`). Every new org is auto-seeded with five example
  * contracts you can use as-is, edit, rename, or delete:
  *   - `notarize-generic-v1` (notarize-only; the on-ramp)
  *   - `principal-gate-generic-v1` (completion + principal verdict)
  *   - `terminal-outcome-v1` (auto-gate child pattern)
  *   - `delegated-workflow-v1` (delegation-chain root)
+ *   - `work-context-v1` (Agent Work Context checkpoints)
  *
  * Listed here only as a discovery hint; the type accepts any string, and these
  * may not be present if an org deleted them. The canonical set for an org is
@@ -323,6 +324,7 @@ export type RecordType =
   | 'principal-gate-generic-v1'
   | 'terminal-outcome-v1'
   | 'delegated-workflow-v1'
+  | 'work-context-v1'
   | (string & {});
 
 /**
@@ -3247,7 +3249,7 @@ export interface AuditExportEntry {
     payloadHash: string;
     previousHash: string | null;
     /**
-     * Base64-encoded canonical COSE_Sign1 (RFC 9052, tag 18, EdDSA) envelope
+     * Base64-encoded canonical COSE_Sign1 (RFC 9052, tag 18) envelope
      * over an in-toto v1 Statement payload. Feed to `@agledger/sdk/verify` with
      * the matching `signingKeyId` public key for cryptographic verification.
      */
@@ -3640,13 +3642,13 @@ export interface RecordAuditExport {
   signatureCoverage?: AuditSignatureCoverage;
   /**
    * Hash-chain + signature discriminator. `hash_chain_only` = chain valid,
-   * zero entries signed (no Ed25519 verification possible).
+   * zero entries signed (no signature to verify).
    * `hash_chain_partial_signatures` = chain valid + a subset signed; the
    * unsigned entries were written before the install registered its first
    * signing key (an unsigned entry after that, or after a signed entry in the
    * chain, is the `signature_missing` break instead). `hash_chain_and_signatures` = chain valid AND every entry
    * signed. `invalid` = chainIntegrity is false. Auditors should NOT conclude
-   * "Ed25519-verified" from chainIntegrity alone; read this.
+   * "signature-verified" from chainIntegrity alone; read this.
    */
   integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
   /** `2.0`: the COSE_Sign1 export format. */
@@ -7221,8 +7223,8 @@ export interface VerificationKey {
   keyId: string;
   algorithm: string;
   /**
-   * COSE algorithm label (RFC 9053) this key signs under, e.g. -8 (EdDSA) or
-   * -7 (ES256). Authoritative per key; the response-level `coseAlgorithm`
+   * COSE algorithm label this key signs under, e.g. -50 (ML-DSA-87) or -35
+   * (ES384). Authoritative per key; the response-level `coseAlgorithm`
    * describes the active key only.
    */
   coseAlgorithm?: number;
@@ -7302,7 +7304,7 @@ export interface VerificationKeysResponse {
    * key it names rather than against this.
    */
   signatureAlgorithm?: string | null;
-  /** COSE algorithm label of the active signing key, e.g. -8 (EdDSA) or -7 (ES256). Null when there is none. */
+  /** COSE algorithm label of the active signing key, e.g. -50 (ML-DSA-87) or -35 (ES384). Null when there is none. */
   coseAlgorithm?: number | null;
   /** Template for the canonical signature-input string (v0.25.x). */
   signatureInputTemplate?: string;

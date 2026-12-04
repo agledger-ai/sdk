@@ -437,7 +437,8 @@ describe('SDK integration: response shape validation', async () => {
     const onBehalfOf = (exported.entries[0]!.payload as {
       on_behalf_of?: { agent_signature?: { alg?: string; content_hash?: string } };
     }).on_behalf_of;
-    expect(onBehalfOf?.agent_signature?.alg).toBe('EdDSA');
+    // The credential binds a P-384 key unless keyAlgorithm names an ML-DSA one.
+    expect(onBehalfOf?.agent_signature?.alg).toBe('ES384');
     expect(onBehalfOf?.agent_signature?.content_hash).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 });
