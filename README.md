@@ -521,9 +521,12 @@ including findings that follow from those checks
 (under the Ed25519 pin of a Server that moved to ES384, the closures and
 entries the walk could not reach past it), whose codes
 `result.uncomputable.consequences` names. Under a pin this host computes, a
-key is trusted only through signatures this host computed, so entries
-re-signed under another key with a forged succession read `'failed'`
-(`result.uncomputable.assumed` is `'data'`). With no such pin (none, or only
+key is trusted only through signatures this host computed: a succession
+with one refused half carries only the edge whose own half this host
+computed, so the pinned ES384 key of a Server that moved from Ed25519 reaches
+its Ed25519 history through its own half (`'unverifiable'`,
+`result.uncomputable.assumed` `'data'`), while entries re-signed under
+another key with a forged succession read `'failed'`. With no such pin (none, or only
 one of an algorithm this host refused) the key statements this host could not
 check are assumed too (`'data-and-key-statements'`), the result reads the same
 for a forgery, and `unverifiableDetail` says only that nothing was verified

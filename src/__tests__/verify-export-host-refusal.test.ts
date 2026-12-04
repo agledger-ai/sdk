@@ -65,14 +65,16 @@ const PINS = JSON.parse(readFileSync(new URL('./fixtures/es384-successor/pins.js
 describe('verifyExport on a host that refuses Ed25519, a Server that moved to ES384', () => {
   const pins = PINS['ed25519-history.json']!;
 
-  it('is unverifiable with no pin, both pins, or the Ed25519 pin alone, and failed under the ES384 pin alone, a pin this host computes', () => {
+  it('is unverifiable under each pin and with none; under the ES384 pin only the data signatures are assumed', () => {
     for (const anchors of [[], [pins.ed25519, pins.es384]]) {
       expect(verifyExport(SUCCESSOR('ed25519-history.json'), anchors.length > 0 ? { trustAnchors: anchors } : {}).verdict).toBe('unverifiable');
     }
     // Under the ES384 pin a key is trusted only through signatures this host
-    // computed; the Ed25519 key is reached only through the Ed25519 half of
-    // the succession.
-    expect(verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.es384] }).verdict).toBe('failed');
+    // computed: the ES384 key's own half of the succession reaches the
+    // Ed25519 key.
+    const es384 = verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.es384] });
+    expect(es384.verdict).toBe('unverifiable');
+    expect(es384.uncomputable.assumed).toBe('data');
     const both = verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.ed25519, pins.es384] });
     expect(both.uncomputable.assumed).toBe('data');
     const result = verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.ed25519] });
@@ -111,5 +113,18 @@ describe('verifyExport on a host that refuses Ed25519: forgeries of a record a S
         expect(result.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
       }
     }
+  });
+});
+
+describe('verifyExport on a host that refuses Ed25519: two Ed25519 keys before ES384', () => {
+  const dir = './fixtures/es384-two-ed25519-keys/';
+  const exp = JSON.parse(readFileSync(new URL(`${dir}export.json`, import.meta.url), 'utf8')) as RecordAuditExport;
+  const pins = JSON.parse(readFileSync(new URL(`${dir}pins.json`, import.meta.url), 'utf8')) as { es384: string; ed1: string; ed2: string };
+
+  it('is failed under the ES384 pin: the first key signs an entry and is reached only through the half this host refused', () => {
+    const result = verifyExport(exp, { trustAnchors: [pins.es384] });
+    expect(result.verdict).toBe('failed');
+    expect(result.brokenAt?.code).toBe('KEY_STATEMENT_INVALID');
+    expect(result.keyTrust.undecidedKeyIds).toContain(pins.ed1);
   });
 });
