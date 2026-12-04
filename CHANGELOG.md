@@ -12,6 +12,7 @@ Built for AGLedger Server 4.0.0. The routes and fields new in this release need 
 
 ### Added
 
+- `GET /v1/conformance` under the batched cadence names its batch window: `vaultBatchMaxWaitMs`, `vaultBatchMaxEntries` and `vaultBatchPendingGraceSeconds`. Wait `vaultBatchMaxWaitMs` before reading a `pending_batch` Record again.
 - **`verifyExport` verifies exports from a Server that signs entries in batches**, through `@agledger/verify-core`: an entry with the batch marker is checked through its inclusion proof and the signed batch head. `signatureCoverage` gains `batched` and `pending`, and an entry's `signature` can be `pending` (written just before the export, no head covers it yet, not counted in `verifiedEntries`).
 - **`federationKeys` takes ML-DSA-87 and ES384 keys**, and ML-DSA and ES384 vault keys verify.
 - **`verifyExport` holds what Ed25519, ES256 and ES384 keys signed to the history seal**, through `@agledger/verify-core`: when `trustAnchors` reach an ML-DSA key, each entry such a key signed must sit at or below its chain's tip in the seal an ML-DSA key signed at that key's retirement (`HISTORY_SEAL_INVALID`, `HISTORY_SEAL_EXCEEDED`, `HISTORY_SEAL_MISSING_CHAIN`). The result gains `historySeal` (`sealed`, `unsealed`, `unsealedKeys`) and `optionalChecks.history_seal`. A key no seal covers leaves its entries valid, and the verdict is `'unanchored'`, never `'trusted'`.

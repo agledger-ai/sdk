@@ -4301,6 +4301,12 @@ export interface ConformanceResponse {
      * the per-entry inclusion proofs.
      */
     vaultSigningCadence?: 'per-entry' | 'batched' | (string & {});
+    /** Under the `batched` cadence: the longest, in milliseconds, an entry waits for its batch head. A Record whose `signedStatement.attestation.state` is `pending_batch` reads `signed` about this long after it was written. */
+    vaultBatchMaxWaitMs?: number;
+    /** Under the `batched` cadence: the most entries one batch head attests. A batch that fills is signed without waiting out `vaultBatchMaxWaitMs`. */
+    vaultBatchMaxEntries?: number;
+    /** Under the `batched` cadence: how many seconds an entry may stay `pending_batch` before chain verification reports it as `batch_unattested`. */
+    vaultBatchPendingGraceSeconds?: number;
     /** Algorithms of the agent key an ephemeral cert may bind on this Server: `ES384`, and `ML-DSA-87` and `ML-DSA-65` where its host computes them. */
     agentKeyAlgorithms?: string[];
     delegationChains?: boolean;
