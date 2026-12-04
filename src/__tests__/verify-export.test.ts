@@ -547,13 +547,14 @@ describe('verifyExport: a page of a cross-record export', () => {
 });
 
 describe('@agledger/sdk/verify: its runtime surface', () => {
-  it('is the three verify functions and the values verify-core gives for reading a document, a result and the runtime', () => {
+  it('is the verify functions and the values verify-core gives for reading a document, a result and the runtime', () => {
     expect(Object.keys(subpath).toSorted()).toEqual([
       'NODE_FLOOR',
       'NOT_A_RECORD_EXPORT',
       'anchorObjectKeyOfPath',
       'auditVaultExportKind',
       'belowFloorNotice',
+      'orgReadDocumentKind',
       'pinPredatesDetail',
       'readComplianceRecords',
       'runtimeBelowFloor',
@@ -562,6 +563,9 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
       'unverifiableDetail',
       'verifyBulkExport',
       'verifyExport',
+      'verifyOrgReadCheckpoint',
+      'verifyOrgReadLog',
+      'verifyOrgReadProof',
       'verifySchemaChainExport',
     ]);
     expect(subpath.NODE_FLOOR).toBe(core.NODE_FLOOR);

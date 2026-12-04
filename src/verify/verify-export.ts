@@ -27,6 +27,9 @@
 import {
   verifyAuditExport,
   verifyBulkExport as coreVerifyBulkExport,
+  verifyOrgReadCheckpoint as coreVerifyOrgReadCheckpoint,
+  verifyOrgReadLog as coreVerifyOrgReadLog,
+  verifyOrgReadProof as coreVerifyOrgReadProof,
   verifySchemaChainExport as coreVerifySchemaChainExport,
 } from '@agledger/verify-core';
 
@@ -36,6 +39,7 @@ export {
   anchorObjectKeyOfPath,
   auditVaultExportKind,
   belowFloorNotice,
+  orgReadDocumentKind,
   pinPredatesDetail,
   readComplianceRecords,
   runtimeBelowFloor,
@@ -49,6 +53,11 @@ import type {
   ExportWalkInput,
   SchemaChainExportPage,
   VaultCheckpointsPage,
+  OrgReadDumpRow,
+  VerifyOrgReadCheckpointResult,
+  VerifyOrgReadLogResult,
+  VerifyOrgReadOptions,
+  VerifyOrgReadProofResult,
   VerifyBulkExportOptions as CoreVerifyBulkExportOptions,
   VerifyBulkExportResult,
   VerifyExportOptions as CoreVerifyExportOptions,
@@ -56,7 +65,7 @@ import type {
   VerifySchemaChainExportOptions as CoreVerifySchemaChainExportOptions,
   VerifySchemaChainExportResult,
 } from '@agledger/verify-core';
-import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport, VaultCheckpointPage } from '../types.js';
+import type { AuditVaultExportPage, ComplianceRecord, OrgAdminRead, OrgReadsCheckpoint, OrgReadsCheckpointPage, OrgReadsInclusionProof, Page, RecordAuditExport, SchemaChainExport, VaultCheckpointPage } from '../types.js';
 
 export type {
   VerifyExportResult,
@@ -111,6 +120,17 @@ export type {
   VaultCheckpointRow,
   WalkAnchorsReport,
   WalkAcknowledgements,
+  VerifyOrgReadOptions,
+  VerifyOrgReadCheckpointResult,
+  VerifyOrgReadProofResult,
+  VerifyOrgReadLogResult,
+  OrgReadFinding,
+  OrgReadCosignatureReport,
+  OrgReadCheckpointReport,
+  OrgReadLeafReport,
+  OrgReadListedCheckpoint,
+  OrgReadCosignerKey,
+  OrgReadDumpRow,
 } from '@agledger/verify-core';
 
 /**
@@ -266,6 +286,87 @@ export function verifySchemaChainExport(
   options: VerifySchemaChainExportOptions = {},
 ): VerifySchemaChainExportResult {
   return coreVerifySchemaChainExport(pages as unknown as ExportWalkInput<SchemaChainExportPage>, options as CoreVerifySchemaChainExportOptions);
+}
+
+/**
+ * Verify one signed tree head of the org-read log offline, as
+ * `audit.orgReadsCheckpoints.get()`, `list()` (one item of `data`) or
+ * `cosign()` returns it. Its envelope's signed claim is held to the tree size,
+ * root, org, log, key id and `checkpointAt` served beside it, and its
+ * signature to the key `options.publicKeys` gives (the
+ * `GET /v1/verification-keys` response, required: a tree head carries no
+ * key), walked from `options.trustAnchors` and placed in the key's window at
+ * `checkpointAt`. A witness co-signature is verified over the tree head's
+ * envelope bytes under `options.cosignerKeys`. Read `verdict`, as on
+ * {@link verifyExport}.
+ *
+ * @example
+ * ```ts
+ * import { verifyOrgReadCheckpoint } from '@agledger/sdk/verify';
+ *
+ * const publicKeys = await client.verificationKeys.list();
+ * const { data } = await client.audit.orgReadsCheckpoints.list({ limit: 1 });
+ * const head = data[0];
+ * if (head) {
+ *   const result = verifyOrgReadCheckpoint(head, { publicKeys, trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+ *   console.log(result.verdict, result.checkpoint.treeSize, result.brokenAt?.code);
+ * }
+ * ```
+ */
+export function verifyOrgReadCheckpoint(checkpoint: OrgReadsCheckpoint, options: VerifyOrgReadOptions = {}): VerifyOrgReadCheckpointResult {
+  return coreVerifyOrgReadCheckpoint(checkpoint, options);
+}
+
+/**
+ * Verify an inclusion proof of the org-read log offline: the tree head (as
+ * {@link verifyOrgReadCheckpoint} does), then the proof's index, tree size
+ * and root against it, then its audit path from the leaf to the signed root.
+ * `leaf` is the row of `audit.orgReadsCheckpoints.listReads()` the proof is
+ * for: the listing serves no envelope, so the row's leaf hash is placed in the
+ * tree and its other columns are bound to nothing signed
+ * (`result.leaf.fieldsBound` is `false`). With no `leaf`, the proof's own
+ * `leafHash` is walked.
+ *
+ * @example
+ * ```ts
+ * import { verifyOrgReadProof } from '@agledger/sdk/verify';
+ *
+ * const publicKeys = await client.verificationKeys.list();
+ * const { data: heads } = await client.audit.orgReadsCheckpoints.list({ limit: 1 });
+ * const { data: reads } = await client.audit.orgReadsCheckpoints.listReads({ limit: 1 });
+ * const [head, read] = [heads[0], reads[0]];
+ * if (head && read && read.leafIndex < head.treeSize) {
+ *   const proof = await client.audit.orgReadsCheckpoints.proof(head.id, read.leafIndex);
+ *   const result = verifyOrgReadProof(proof, head, read, { publicKeys, trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+ *   console.log(result.verdict, result.inclusion);
+ * }
+ * ```
+ */
+export function verifyOrgReadProof(
+  proof: OrgReadsInclusionProof,
+  checkpoint: OrgReadsCheckpoint,
+  leaf?: OrgAdminRead | OrgReadDumpRow | null,
+  options: VerifyOrgReadOptions = {},
+): VerifyOrgReadProofResult {
+  return coreVerifyOrgReadProof(proof, checkpoint, leaf, options);
+}
+
+/**
+ * Walk pages of the org-read log offline: the pages
+ * `audit.orgReadsCheckpoints.listReads()` and `list()` return. The root of
+ * every tree head the leaves reach from index 0 is recomputed and held to its
+ * signed root (`TENANT_CHECKPOINT_ROOT_MISMATCH`); a tree head above the last
+ * leaf given, or every tree head when the leaves start above 0, is verified on
+ * its own and reported `leaves: 'not_comparable'`. `result.heldTo` names the
+ * largest tree head that holds the leaves and, in its `detail`, the leaves
+ * after it that only the listing holds.
+ */
+export function verifyOrgReadLog(
+  entries: Page<OrgAdminRead> | ReadonlyArray<Page<OrgAdminRead> | OrgAdminRead | OrgReadDumpRow> | null | undefined,
+  checkpoints: OrgReadsCheckpointPage | ReadonlyArray<OrgReadsCheckpointPage | OrgReadsCheckpoint> | null | undefined,
+  options: VerifyOrgReadOptions = {},
+): VerifyOrgReadLogResult {
+  return coreVerifyOrgReadLog(entries, checkpoints, options);
 }
 
 /**

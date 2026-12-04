@@ -915,6 +915,60 @@ platform-ops chain when the walk holds it whole (a walk under a platform key).
 `complianceRecords` and, on a bulk walk, `expectedEntryCount` are a record
 export's: a walk throws `TypeError` on them, as on any option it does not read.
 
+### The org-read log
+
+Every read an org admin makes of another party's record is a leaf of a
+per-org RFC 9162 Merkle tree, and the Server signs a tree head over it on a
+schedule. `verifyOrgReadCheckpoint`, `verifyOrgReadProof` and
+`verifyOrgReadLog` verify what `audit.orgReadsCheckpoints` returns, offline,
+taking those responses as they are:
+
+```typescript
+import { verifyOrgReadCheckpoint, verifyOrgReadLog, verifyOrgReadProof } from '@agledger/sdk/verify';
+
+const publicKeys = await client.verificationKeys.list(); // a tree head carries no key
+const options = { publicKeys, trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'] };
+
+const heads = await client.audit.orgReadsCheckpoints.list();
+const reads = await client.audit.orgReadsCheckpoints.listReads({ limit: 200 });
+const head = heads.data[0];
+if (head) {
+  const checked = verifyOrgReadCheckpoint(head, options);
+  console.log(checked.verdict, checked.checkpoint.treeSize, checked.brokenAt?.code);
+
+  const read = reads.data.find((r) => r.leafIndex < head.treeSize);
+  if (read) {
+    const proof = await client.audit.orgReadsCheckpoints.proof(head.id, read.leafIndex);
+    console.log(verifyOrgReadProof(proof, head, read, options).inclusion); // 'included' or 'failed'
+  }
+}
+
+const walk = verifyOrgReadLog(reads, heads, options);
+console.log(walk.verdict, walk.heldTo.by, walk.heldTo.treeSize, walk.heldTo.detail);
+```
+
+- A tree head's signed claim is held to the tree size, root, org, log, key id
+  and `checkpointAt` served beside it (`TENANT_CHECKPOINT_CLAIM_MISMATCH`), and
+  its signature to the key `publicKeys` gives, walked from `trustAnchors` and
+  placed in the key's window at `checkpointAt`.
+- A proof is held to its tree head (index, tree size, root) and its audit path
+  walked from the leaf to the signed root (`TENANT_READ_PROOF_INVALID`). The
+  listing serves no envelope, so a row of `listReads()` places its leaf hash in
+  the tree and binds no other column to a signature: `result.leaf.fieldsBound`
+  is `false`. A dump's `org_admin_reads` row carries its envelope, and is
+  held to it in full.
+- A walk recomputes the root of every tree head the leaves reach from index 0
+  (`TENANT_CHECKPOINT_ROOT_MISMATCH`). `heldTo` names the largest tree head
+  that holds the leaves, and its `detail` the leaves after it that only the
+  listing holds.
+- A witness co-signature, the one `cosign()` stores, is verified over the
+  tree head's envelope bytes under `cosignerKeys`
+  (`{ [witnessKeyId]: base64Spki }`); `requireCosignature: true` fails a tree
+  head without one (`TENANT_CHECKPOINT_COSIGNATURE_INVALID`).
+
+The results read as `verifyExport`'s do: `verdict`, `brokenAt`, `findings`,
+`keyTrust`, `uncomputable` and `runtime`.
+
 ## SCITT / SCRAPI
 
 Register Signed Statements with the Transparency Service and retrieve Transparent
