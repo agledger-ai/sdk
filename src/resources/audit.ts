@@ -11,6 +11,7 @@ import type {
   OrgReadsInclusionProof,
   VaultCheckpoint,
   ListVaultCheckpointsParams,
+  AutoPaginateOptions,
   VaultCheckpointPage,
   VaultCheckpointingSchedule,
   Page,
@@ -130,6 +131,32 @@ export class VaultCheckpointsResource {
     return envelope.checkpointing
       ? { ...page, checkpointing: envelope.checkpointing as VaultCheckpointingSchedule }
       : page;
+  }
+
+  /**
+   * Every page of {@link list}, from the first to the one whose `nextCursor`
+   * is null, each the response body as the Server sent it. Hand them to
+   * `verifyBulkExport` or `verifySchemaChainExport` from `@agledger/sdk/verify`
+   * as `checkpoints`: each signed checkpoint filed under a chain the walk
+   * holds is verified and held to the entry at its position, and
+   * `chains[].heldTo` says whether a signed checkpoint holds the chain's end.
+   * `maxPages` stops the walk early on purpose.
+   *
+   * @example
+   * ```ts
+   * import { verifyBulkExport } from '@agledger/sdk/verify';
+   *
+   * const checkpoints = [];
+   * for await (const page of client.audit.vaultCheckpoints.listPages()) checkpoints.push(page);
+   * const result = verifyBulkExport(pages, { trustAnchors: [pin], checkpoints });
+   * console.log(result.chains.filter((c) => c.heldTo.by === 'signed_checkpoint').length);
+   * ```
+   */
+  listPages(
+    params?: Omit<ListVaultCheckpointsParams, 'cursor'>,
+    options?: RequestOptions & Pick<AutoPaginateOptions, 'maxPages'>,
+  ): AsyncGenerator<VaultCheckpointPage, void, undefined> {
+    return this.http.paginatePages<VaultCheckpointPage>('/v1/audit-vault/checkpoints', params, options);
   }
 }
 

@@ -48,6 +48,7 @@ import type {
   BulkExportPage,
   ExportWalkInput,
   SchemaChainExportPage,
+  VaultCheckpointsPage,
   VerifyBulkExportOptions as CoreVerifyBulkExportOptions,
   VerifyBulkExportResult,
   VerifyExportOptions as CoreVerifyExportOptions,
@@ -55,7 +56,7 @@ import type {
   VerifySchemaChainExportOptions as CoreVerifySchemaChainExportOptions,
   VerifySchemaChainExportResult,
 } from '@agledger/verify-core';
-import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport } from '../types.js';
+import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport, VaultCheckpointPage } from '../types.js';
 
 export type {
   VerifyExportResult,
@@ -103,6 +104,13 @@ export type {
   SchemaChainExportPage,
   ExportPageRow,
   ExportPageMetadata,
+  BulkWalkQuery,
+  ChainHeldTo,
+  ListedCheckpointOutcome,
+  VaultCheckpointsPage,
+  VaultCheckpointRow,
+  WalkAnchorsReport,
+  WalkAcknowledgements,
 } from '@agledger/verify-core';
 
 /**
@@ -118,20 +126,21 @@ export type VerifyExportOptions = Omit<CoreVerifyExportOptions, 'complianceRecor
     | { data: ReadonlyArray<ComplianceRecord> };
 };
 
-/**
- * The options of {@link verifyBulkExport}: those of `verifyExport` that apply
- * to every chain of a walk, and `exportDate`. A walk carries no checkpoint
- * read time to judge an anchor by and holds many chains, so `anchorDocuments`,
- * `complianceRecords` and `expectedEntryCount` are a record export's alone.
- */
-export type VerifyBulkExportOptions = Omit<CoreVerifyBulkExportOptions, 'anchorDocuments' | 'complianceRecords'>;
+
+/** The pages `checkpoints` takes: verify-core's shape, or `audit.vaultCheckpoints.list()` and `listPages()` output as is. */
+type CheckpointPages = ReadonlyArray<VaultCheckpointsPage | VaultCheckpointPage>;
 
 /**
- * The options of {@link verifySchemaChainExport}: those of
- * {@link VerifyBulkExportOptions}, and `expectedEntryCount`, the chain's
- * length taken out of band.
+ * The options of {@link verifyBulkExport}: verify-core's, with `checkpoints`
+ * also taking the pages `audit.vaultCheckpoints.listPages()` yields.
  */
-export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOptions, 'anchorDocuments' | 'complianceRecords'>;
+export type VerifyBulkExportOptions = Omit<CoreVerifyBulkExportOptions, 'checkpoints'> & { checkpoints?: CheckpointPages };
+
+/**
+ * The options of {@link verifySchemaChainExport}: verify-core's, with
+ * `checkpoints` also taking the pages `audit.vaultCheckpoints.listPages()` yields.
+ */
+export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOptions, 'checkpoints'> & { checkpoints?: CheckpointPages };
 
 /**
  * Verify a walk of the bulk audit export (`GET /v1/audit-vault/export`)
@@ -147,8 +156,11 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  * `EXPORT_PAGE_CONFLICT`. `result.chains` lists each chain with its
  * `extent`: `'whole'` when the walk holds it from position 1 to the walk's
  * end, `'slice'` otherwise (a `from` filter, a walk begun past its first
- * page, any `to` bound, or a walk that stops early), with `sliceReason`. A
- * slice's entries and links are verified and it reads `'unanchored'` at best.
+ * page, any `to` bound, a filter the pages do not establish, or a walk that
+ * stops early), with `sliceReason`. A slice's entries and links are verified
+ * and it reads `'unanchored'` at best. `result.query` says which filter the
+ * pages establish: from the walk's cursors, or from a page's
+ * `bulkExport.queryHash` (a page an org admin read).
  * `result.walk` says whether the walk is established as complete
  * (`walk.incomplete` gives each reason: a last page with a `nextCursor`, a
  * held-back last page, a cursor that does not follow the page before it).
@@ -162,6 +174,28 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  * `BATCH_UNATTESTED` and `result.readTime.undated` lists them. An option this
  * function does not read throws `TypeError`, as on `verifyExport`.
  *
+ * Each chain is verified through the last position the walk holds of it, and
+ * `chains[].heldTo` says what holds it there: `'page_content'`, or
+ * `'signed_checkpoint'` when `options.checkpoints` (pages of
+ * `GET /v1/audit-vault/checkpoints`, as `audit.vaultCheckpoints.listPages()`
+ * yields them) lists a signed checkpoint of that position. Each listed
+ * checkpoint filed under a chain the walk holds is verified and held to the
+ * entry at its position: a different `payloadHash` fails
+ * `CHECKPOINT_HASH_MISMATCH`, and one signed before `exportDate` above the
+ * last entry of a chain whose tip the walk establishes fails
+ * `CHECKPOINT_ROW_MISSING`. A chain held from position 1 to a position a
+ * checkpoint signs is `'whole'` through it.
+ *
+ * `options.anchorDocuments` compares each anchor document with the chain it
+ * signs, as on `verifyExport`, judged through `exportDate` less one second;
+ * with no `exportDate` an anchor at or below the last entry the walk holds of
+ * its chain is judged and one above it is listed. On a slice, an anchor
+ * outside the run held reads `chain_held_in_part`. The acknowledgements of
+ * lost history come from the platform-ops chain when the walk holds it whole
+ * (a walk under a platform key). `result.anchors` gives every verdict with
+ * its `chainKey`. A walk takes no `complianceRecords`, and a bulk walk no
+ * `expectedEntryCount`.
+ *
  * `result.serverStatement.hashChainValid` is each page's own unsigned word on
  * its rows, beside the verdict and no part of it.
  *
@@ -171,11 +205,13 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  *
  * const pages = [];
  * for await (const page of client.compliance.exportAuditVaultPages()) pages.push(page);
- * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+ * const checkpoints = [];
+ * for await (const page of client.audit.vaultCheckpoints.listPages()) checkpoints.push(page);
+ * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!], checkpoints });
  * if (result.verdict === null) console.log('The walk holds no entries: nothing was verified.');
  * else if (!result.walk.complete) console.warn('Not a whole walk:', result.walk.incomplete.join(' '));
  * for (const c of result.chains.filter((c) => c.result.verdict !== 'trusted')) {
- *   console.warn(c.chainKey, c.extent, c.result.verdict, c.sliceReason ?? c.result.brokenAt?.code);
+ *   console.warn(c.chainKey, c.extent, c.heldTo.by, c.result.verdict, c.sliceReason ?? c.result.brokenAt?.code);
  * }
  * ```
  */
@@ -183,7 +219,9 @@ export function verifyBulkExport(
   pages: ExportWalkInput<AuditVaultExportPage>,
   options: VerifyBulkExportOptions = {},
 ): VerifyBulkExportResult {
-  return coreVerifyBulkExport(pages as ExportWalkInput<BulkExportPage>, options);
+  // A VaultCheckpointPage is a VaultCheckpointsPage whose `checkpointing`
+  // interface carries no index signature; verify-core does not read it.
+  return coreVerifyBulkExport(pages as ExportWalkInput<BulkExportPage>, options as CoreVerifyBulkExportOptions);
 }
 
 /**
@@ -197,7 +235,10 @@ export function verifyBulkExport(
  * `options.expectedEntryCount` holds the chain to a length taken out of band.
  * Without `options.exportDate`, the latest
  * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state dates the
- * read. `result.serverStatement` is what the first page stated about the
+ * read. `options.checkpoints` and `options.anchorDocuments` are read as on a
+ * bulk walk; anchors are judged through the first page's
+ * `anchorsJudgedThroughIat`, with its acknowledgements of lost history, when
+ * the walk applies that page's checkpoint block. `result.serverStatement` is what the first page stated about the
  * whole chain, unsigned and no part of the verdict.
  *
  * @example
@@ -214,7 +255,7 @@ export function verifySchemaChainExport(
   pages: ExportWalkInput<SchemaChainExport>,
   options: VerifySchemaChainExportOptions = {},
 ): VerifySchemaChainExportResult {
-  return coreVerifySchemaChainExport(pages as unknown as ExportWalkInput<SchemaChainExportPage>, options);
+  return coreVerifySchemaChainExport(pages as unknown as ExportWalkInput<SchemaChainExportPage>, options as CoreVerifySchemaChainExportOptions);
 }
 
 /**

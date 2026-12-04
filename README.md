@@ -824,7 +824,8 @@ export of its entries, with the keys every page carries merged; bytes that
 differ between pages under one id fail `EXPORT_PAGE_CONFLICT`. `result.chains`
 gives each chain's `extent`: `'whole'` when the walk holds it from position 1
 to the end of the walk, `'slice'` when it does not (a `from` filter, any `to`
-bound, or a walk that stops early), with `sliceReason`. A slice's entries and
+bound, a filter the pages do not establish, or a walk that stops early), with
+`sliceReason`. A slice's entries and
 links are verified, and it reads `'unanchored'` at best. `result.walk` says
 whether the walk is established as complete, and `walk.incomplete` why not (a
 last page with a `nextCursor`, a held-back last page, or a cursor that does not
@@ -858,9 +859,49 @@ const schemaResult = verifySchemaChainExport(schemaPages, {
 console.log(schemaResult.verdict, schemaResult.orgId, schemaResult.checkpointKey, schemaResult.walk.complete);
 ```
 
-`anchorDocuments`, `complianceRecords` and, on a bulk walk,
-`expectedEntryCount` are a record export's: a walk throws `TypeError` on them,
-as on any option it does not read.
+Each chain is verified through the last position the walk holds of it, and
+`chain.heldTo` says what holds it there: `'page_content'`, or
+`'signed_checkpoint'` when a signed checkpoint of that position is given.
+Pass the pages of `GET /v1/audit-vault/checkpoints`
+(`audit.vaultCheckpoints.listPages()`) as `checkpoints`: each checkpoint filed
+under a chain the walk holds is verified and held to the entry at its
+position, so a different `payloadHash` fails `CHECKPOINT_HASH_MISMATCH`, and
+one signed before `exportDate` above the last entry of a chain whose tip the
+walk establishes fails `CHECKPOINT_ROW_MISSING`. A chain held from position 1
+to a position a checkpoint signs is `'whole'` through it. `result.query` (bulk)
+says which filter the pages establish, from the walk's cursors or a page's
+`bulkExport.queryHash`; when none is established every chain is a slice.
+
+```typescript
+import { verifyBulkExport } from '@agledger/sdk/verify';
+import type { AuditVaultExportPage, VaultCheckpointPage } from '@agledger/sdk';
+
+const walk: AuditVaultExportPage[] = [];
+for await (const page of client.compliance.exportAuditVaultPages()) walk.push(page);
+const checkpoints: VaultCheckpointPage[] = [];
+for await (const page of client.audit.vaultCheckpoints.listPages()) checkpoints.push(page);
+
+const held = verifyBulkExport(walk, {
+  trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
+  checkpoints,
+});
+const bySignedCheckpoint = held.chains.filter((c) => c.heldTo.by === 'signed_checkpoint').length;
+console.log(`${bySignedCheckpoint} of ${held.chains.length} chain ends held by a signed checkpoint`);
+console.log(held.query.established, held.query.filter);
+```
+
+`anchorDocuments` on a walk compares each anchor document with the chain it
+signs, as on `verifyExport`, judged through `exportDate` less one second (a
+schema-chain walk through its checkpoint block when it applies one). With no
+`exportDate`, an anchor at or below the last entry the walk holds of its chain
+is judged and one above it is listed. On a slice, an anchor outside the run
+held reads `chain_held_in_part`, and one of a chain the walk does not hold
+`chain_not_held`. The acknowledgements of lost history come from the
+platform-ops chain when the walk holds it whole (a walk under a platform key).
+`result.anchors` gives every verdict with its `chainKey`.
+
+`complianceRecords` and, on a bulk walk, `expectedEntryCount` are a record
+export's: a walk throws `TypeError` on them, as on any option it does not read.
 
 ## SCITT / SCRAPI
 

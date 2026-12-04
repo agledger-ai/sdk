@@ -16,8 +16,11 @@ import {
   type VerifyBulkExportResult,
   type VerifySchemaChainExportOptions,
   type VerifySchemaChainExportResult,
+  type BulkWalkQuery,
+  type ChainHeldTo,
+  type WalkAnchorsReport,
 } from '../verify/verify-export.js';
-import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport } from '../types.js';
+import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport, VaultCheckpointPage } from '../types.js';
 
 /**
  * Walks of the bulk and schema-chain exports through `@agledger/sdk/verify`,
@@ -124,15 +127,62 @@ describe('compliance.exportAuditVaultPages() into verifyBulkExport', () => {
     expect(dated).toMatchObject({ verdict: 'unanchored', valid: true, readTime: { exportDate: '2026-12-04T17:26:00Z', source: 'option' } });
   });
 
-  it('throws TypeError on an option a walk does not read, and its types refuse the record-export options', () => {
+  it('throws TypeError on an option a walk does not read, and its types list exactly the options it reads', () => {
     const pages = pagesOf<AuditVaultExportPage>('bulk-json');
     expect(() => verifyBulkExport(pages, { expectedEntryCount: 69 } as VerifyBulkExportOptions)).toThrow(TypeError);
-    expect(() => verifyBulkExport(pages, { anchorDocuments: [] } as VerifyBulkExportOptions)).toThrow(TypeError);
-    expectTypeOf<VerifyBulkExportOptions>().not.toHaveProperty('anchorDocuments');
+    expect(() => verifyBulkExport(pages, { complianceRecords: [] } as VerifyBulkExportOptions)).toThrow(TypeError);
+    expectTypeOf<VerifyBulkExportOptions>().toHaveProperty('anchorDocuments');
+    expectTypeOf<VerifyBulkExportOptions>().toHaveProperty('checkpoints');
     expectTypeOf<VerifyBulkExportOptions>().not.toHaveProperty('complianceRecords');
     expectTypeOf<VerifyBulkExportOptions>().not.toHaveProperty('expectedEntryCount');
     expectTypeOf<VerifySchemaChainExportOptions>().toHaveProperty('expectedEntryCount');
-    expectTypeOf<VerifySchemaChainExportOptions>().not.toHaveProperty('anchorDocuments');
+    expectTypeOf<VerifySchemaChainExportOptions>().toHaveProperty('checkpoints');
+    expectTypeOf<VerifySchemaChainExportOptions>().not.toHaveProperty('complianceRecords');
+  });
+
+  it('establishes the query the pages were read under, from their cursors', () => {
+    const result = verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), { trustAnchors: [PIN] });
+    expect(result.query).toMatchObject({ established: true });
+    expectTypeOf(result.query).toEqualTypeOf<BulkWalkQuery>();
+  });
+});
+
+describe('audit.vaultCheckpoints.listPages() into verifyBulkExport({ checkpoints })', () => {
+  const listed = () => json<VaultCheckpointPage>(join(LIVE, 'checkpoints.json'));
+
+  it('yields each page as served, and holds 9 of the walk\'s 26 chain ends to a signed checkpoint', async () => {
+    const { client, requests } = clientServing([listed()]);
+    const checkpoints = await collect(client.audit.vaultCheckpoints.listPages());
+    expect(checkpoints).toEqual([listed()]);
+    expect(requests().map((u) => u.pathname)).toEqual(['/v1/audit-vault/checkpoints']);
+    const result = verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), { trustAnchors: [PIN], checkpoints });
+    expect(result.verdict).toBe('trusted');
+    const held = result.chains.filter((c) => c.heldTo.by === 'signed_checkpoint');
+    expect(held).toHaveLength(9);
+    expect(held.every((c) => c.heldTo.position === c.lastPosition && c.heldTo.checkpoint !== null)).toBe(true);
+    expectTypeOf(result.chains[0]!.heldTo).toEqualTypeOf<ChainHeldTo>();
+    expect(verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), { trustAnchors: [PIN] }).chains.every((c) => c.heldTo.by === 'page_content')).toBe(true);
+  });
+
+  it('takes what audit.vaultCheckpoints.list() returns as is, and fails a checkpoint the walk disagrees with', async () => {
+    const { client } = clientServing([listed()]);
+    const page = await client.audit.vaultCheckpoints.list();
+    expect(verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), { trustAnchors: [PIN], checkpoints: [page] }).chains.filter((c) => c.heldTo.by === 'signed_checkpoint')).toHaveLength(9);
+    const edited = listed();
+    edited.data.find((r) => r.chain === 'record')!.payloadHash = 'ab'.repeat(32);
+    expect(verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), { trustAnchors: [PIN], checkpoints: [edited] }).verdict).toBe('failed');
+  });
+
+  it('compares anchor documents with the chains the walk holds, judged through exportDate', () => {
+    const FX_ANCHOR = join(import.meta.dirname, 'fixtures', 'anchors-4.0.0', 'anchors', 'cut.json');
+    const result = verifyBulkExport(pagesOf<AuditVaultExportPage>('bulk-json'), {
+      trustAnchors: [PIN],
+      exportDate: '2026-12-04T17:26:00Z',
+      anchorDocuments: [{ source: 'cut.json', document: json(FX_ANCHOR) }],
+    });
+    expect(result.anchors).toMatchObject({ judgedThroughIat: 1796405159, judgedThroughSource: 'exportDate', counts: { notComparable: 1 } });
+    expect(result.anchors.verdicts[0]).toMatchObject({ chainKey: '611beb82-9c8f-4d75-9288-444f15ff73a3', reason: 'chain_not_held' });
+    expectTypeOf(result.anchors).toEqualTypeOf<WalkAnchorsReport>();
   });
 });
 
