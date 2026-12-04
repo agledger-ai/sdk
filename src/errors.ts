@@ -555,9 +555,10 @@ export class SignatureVerificationError extends Error {
  * for both made a FIPS-locked receiver 401 every legitimate ed25519 delivery
  * as though it were forged, with nothing anywhere saying why.
  *
- * The usual cause is an active OpenSSL FIPS provider, which carries no EdDSA.
- * Either terminate the ed25519 webhook signature somewhere unrestricted, or
- * configure the sender for `ecdsa-p256-sha256`, which FIPS does permit.
+ * The usual causes are an active OpenSSL FIPS provider, which carries no
+ * EdDSA, and a Node.js build without ML-DSA. Either terminate the webhook
+ * signature somewhere unrestricted, or have the sender sign under an ES384
+ * vault key (`ecdsa-p384-sha384`), which a FIPS provider computes.
  */
 export class SignatureAlgorithmUnavailableError extends AgledgerError {
   /** Algorithm the key commits to (e.g. `Ed25519`), when it could be resolved. */

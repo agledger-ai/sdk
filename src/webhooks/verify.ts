@@ -6,7 +6,7 @@ import {
   resolveKeyAlgorithm,
   runtimeCanCompute,
 } from '@agledger/verify-core';
-import type { WebhookEventType, RecordRow, Completion, Dispute, VerificationKey } from '../types.js';
+import type { WebhookEventType, WebhookSigningAlg, RecordRow, Completion, Dispute, VerificationKey } from '../types.js';
 import { ConfigurationError, SignatureAlgorithmUnavailableError, SignatureVerificationError } from '../errors.js';
 import { ByteSequence, parseDictionary, serializeInnerList, type InnerList } from './structured-fields.js';
 
@@ -246,17 +246,20 @@ export function verifySignature(
   return false;
 }
 
-// RFC 9421 webhook verification (ed25519 / ecdsa-p256-sha256).
+// RFC 9421 webhook verification (ml-dsa-87, ml-dsa-65, ecdsa-p384-sha384,
+// ed25519, ecdsa-p256-sha256).
 //
-// The asymmetric, opt-in signing tier (`signingAlg: 'ed25519'` or
-// `'ecdsa-p256-sha256'`; the wire `alg` parameter reflects the Server's ACTIVE
-// vault key). Deliveries are signed with the Server vault key as RFC 9421 HTTP
-// Message Signatures; the receiver verifies against the published public key at
-// GET /v1/verification-keys (matched by the `keyid` parameter) and holds no
-// secret, so it can check the Server's signature on a Settlement Signal on its
-// own. This is distinct from the HMAC path above. The verification algorithm is dispatched from the
-// resolved key's type, never from the attacker-writable `alg` parameter; `alg`
-// is asserted against the key via the `algs` allowlist.
+// The asymmetric, opt-in signing tier: `signingAlg` is the RFC 9421 name of the
+// Server's ACTIVE vault key (`ml-dsa-87` on the stock key, `ecdsa-p384-sha384`
+// on a FIPS-mode Server; `ed25519` and `ecdsa-p256-sha256` appear on a Server
+// still signing under a key of those algorithms). Deliveries are signed with the
+// Server vault key as RFC 9421 HTTP Message Signatures; the receiver verifies
+// against the published public key at GET /v1/verification-keys (matched by
+// the `keyid` parameter) and holds no secret, so it can check the Server's
+// signature on a Settlement Signal on its own. This is distinct from the HMAC
+// path above. The verification algorithm is dispatched from the resolved key's
+// type, never from the attacker-writable `alg` parameter; `alg` is asserted
+// against the key.
 //
 // Covered components are exactly `content-digest` (RFC 9530 body integrity) and
 // `x-agledger-idempotency-key` (the stable dedup identity). Derived components
@@ -268,8 +271,8 @@ const RFC9421_COVERED_COMPONENTS = ['content-digest', 'x-agledger-idempotency-ke
 
 /**
  * Public key(s) to verify a signed delivery against. Either a single
- * base64-encoded key (raw 32-byte Ed25519 or SPKI DER, which also carries
- * P-256), or the `data` array from `client.verificationKeys.list()`, in which
+ * base64-encoded key (SPKI DER, the `publicKey` the Server publishes for every
+ * algorithm, or a raw 32-byte Ed25519 key), or the `data` array from `client.verificationKeys.list()`, in which
  * case the key is resolved by matching the delivery's `keyid` to
  * `VerificationKey.keyId` and the delivery's `created` time must fall inside
  * that key's `[activatedAt, retiredAt]` window, with 300 seconds allowed at
@@ -308,10 +311,36 @@ function computeContentDigest(rawBody: string): string {
   return `sha-256=:${createHash('sha256').update(rawBody, 'utf8').digest('base64')}:`;
 }
 
-/** Build a public KeyObject from a base64 raw (32-byte Ed25519) or SPKI DER key. */
 /** Standard base64 with its padding, the form every key surface publishes. */
 const STANDARD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+/**
+ * SPKI DER prefix and total length of an ML-DSA public key (RFC 9881):
+ * SEQUENCE { SEQUENCE { OID id-ml-dsa-65 / id-ml-dsa-87 } BIT STRING { key } }
+ * with no parameters, so every key of a parameter set is these bytes followed
+ * by its raw key.
+ */
+const ML_DSA_SPKI = [
+  { name: 'ML-DSA-65', prefix: Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex'), length: 1974 },
+  { name: 'ML-DSA-87', prefix: Buffer.from('30820a32300b060960864801650304031303820a2100', 'hex'), length: 2614 },
+] as const;
+
+/**
+ * The algorithm these bytes declare by their structure, for the algorithms a
+ * host can refuse to LOAD: Ed25519 (an OpenSSL FIPS provider) and ML-DSA (a
+ * Node.js build without it). Read without loading, so the refusal can be
+ * reported as one. Structure only: it says nothing about whether the key is
+ * valid or trusted.
+ */
+function declaredLoadRefusable(buf: Buffer): 'Ed25519' | 'ML-DSA-65' | 'ML-DSA-87' | null {
+  if (buf.length === 32 || looksLikeEd25519Key(buf)) return 'Ed25519';
+  for (const { name, prefix, length } of ML_DSA_SPKI) {
+    if (buf.length === length && buf.subarray(0, prefix.length).equals(prefix)) return name;
+  }
+  return null;
+}
+
+/** Build a public KeyObject from a base64 SPKI DER key or a raw 32-byte Ed25519 key. */
 function publicKeyObject(base64Key: string): KeyObject {
   // Node's base64 decoder takes base64url, missing padding and stray
   // characters alike; the Python SDK refuses them. A key that is not standard
@@ -320,13 +349,15 @@ function publicKeyObject(base64Key: string): KeyObject {
     throw new TypeError('The public key is not standard base64 (RFC 4648 section 4, padded).');
   }
   const buf = Buffer.from(base64Key, 'base64');
-  // Gate BEFORE loading, because that is where a FIPS-locked host refuses:
+  // Gate BEFORE loading, because that is where a restricted host refuses:
   // `createPublicKey` throws "Failed to read asymmetric key" for a perfectly
-  // good Ed25519 key, measured on a real provider. That throw
-  // lands inside the caller's try and becomes a `false` that reads as a forged
-  // delivery. Judged from the OID rather than from a loaded key, because on
+  // good Ed25519 key on a FIPS provider, measured on a real one, and a Node.js
+  // build without ML-DSA cannot load an ML-DSA key. That throw lands inside
+  // the caller's try and becomes a `false` that reads as a forged delivery.
+  // Judged from the key's structure rather than from a loaded key, because on
   // such a runtime there is no key object left to ask.
-  if (buf.length === 32 || looksLikeEd25519Key(buf)) assertRuntimeCanComputeNamed('Ed25519');
+  const declared = declaredLoadRefusable(buf);
+  if (declared !== null) assertRuntimeCanComputeNamed(declared);
   if (buf.length === 32) {
     return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: buf.toString('base64url') }, format: 'jwk' });
   }
@@ -368,45 +399,79 @@ function assertRuntimeCanCompute(keyObj: KeyObject): void {
  * Used before the key is loaded, where a load-refusing runtime would leave
  * nothing to resolve an algorithm from.
  */
-function assertRuntimeCanComputeNamed(name: 'Ed25519' | 'ES256'): void {
+function assertRuntimeCanComputeNamed(name: string): void {
   const keyAlg = algorithmByName(name);
   if (keyAlg === null || runtimeCanCompute(keyAlg)) return;
   throw unavailable(name);
 }
 
 function unavailable(algorithm: string): SignatureAlgorithmUnavailableError {
+  const cause = algorithm.startsWith('ML-DSA-')
+    ? 'The usual cause is a Node.js build without ML-DSA, or an OpenSSL FIPS provider that does not carry it. '
+    : algorithm === 'Ed25519'
+      ? 'The usual cause is an active OpenSSL FIPS provider, which carries no EdDSA. '
+      : '';
+  const remedy = algorithm.startsWith('ML-DSA-')
+    ? 'Upgrade Node.js, terminate the signature on an unrestricted host, or have the sender sign under an ES384 vault key (ecdsa-p384-sha384).'
+    : 'Terminate the signature on an unrestricted host, or have the sender sign under an ES384 vault key (ecdsa-p384-sha384), which a FIPS provider computes.';
   return new SignatureAlgorithmUnavailableError(
     `This host cannot compute ${algorithm}, so the webhook signature could not be checked. ` +
-      `The usual cause is an active OpenSSL FIPS provider, which carries no EdDSA. ` +
+      cause +
       `This is NOT a failed signature: the delivery may be valid, forged, or expired; ` +
       `on this host none of those can be told apart. ` +
-      `Terminate the signature on an unrestricted host, or configure the sender for ecdsa-p256-sha256.`,
+      remedy,
     algorithm,
   );
 }
 
 /**
+ * What each key type commits a delivery to: the RFC 9421 `alg` name the
+ * Server writes for it, the digest ECDSA signs (none for EdDSA and ML-DSA,
+ * which sign the signature base itself; ML-DSA with the empty context), and
+ * the fixed signature length (ECDSA as raw r||s, never DER).
+ */
+interface Rfc9421KeyAlgorithm {
+  alg: Exclude<WebhookSigningAlg, 'hmac'>;
+  digest: 'sha256' | 'sha384' | null;
+  signatureLength: number;
+}
+
+function rfc9421AlgorithmOf(keyObj: KeyObject): Rfc9421KeyAlgorithm | null {
+  switch (keyObj.asymmetricKeyType) {
+    case 'ed25519':
+      return { alg: 'ed25519', digest: null, signatureLength: 64 };
+    case 'ml-dsa-65':
+      return { alg: 'ml-dsa-65', digest: null, signatureLength: 3309 };
+    case 'ml-dsa-87':
+      return { alg: 'ml-dsa-87', digest: null, signatureLength: 4627 };
+    case 'ec': {
+      const curve = keyObj.asymmetricKeyDetails?.namedCurve;
+      if (curve === 'prime256v1') return { alg: 'ecdsa-p256-sha256', digest: 'sha256', signatureLength: 64 };
+      if (curve === 'secp384r1') return { alg: 'ecdsa-p384-sha384', digest: 'sha384', signatureLength: 96 };
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
  * Verify a signature base under whatever algorithm the resolved key commits
- * to. Ed25519 and ES256 (`ecdsa-p256-sha256`, raw r||s per RFC 9421) are
- * supported; any other key type fails closed rather than falling into Node's
+ * to: Ed25519, ML-DSA-65, ML-DSA-87, ES256 or ES384 (ECDSA as raw r||s per
+ * RFC 9421). Any other key type fails closed rather than falling into Node's
  * key-type-dispatched `verify(null, ...)`. A declared `alg` is asserted
  * against the key, never used to choose the algorithm. The checks the sender
  * controls come before the runtime capability probe, so nothing the sender
  * sends decides whether this throws or returns false.
  */
 function verifyUnderKey(keyObj: KeyObject, declaredAlg: string | undefined, base: Buffer, signature: Buffer): boolean {
-  if (keyObj.asymmetricKeyType === 'ed25519') {
-    if (declaredAlg !== undefined && declaredAlg !== 'ed25519') return false;
-    assertRuntimeCanCompute(keyObj);
-    return cryptoVerify(null, base, keyObj, signature);
-  }
-  if (keyObj.asymmetricKeyType === 'ec' && keyObj.asymmetricKeyDetails?.namedCurve === 'prime256v1') {
-    if (declaredAlg !== undefined && declaredAlg !== 'ecdsa-p256-sha256') return false;
-    if (signature.length !== 64) return false;
-    assertRuntimeCanCompute(keyObj);
-    return cryptoVerify('sha256', base, { key: keyObj, dsaEncoding: 'ieee-p1363' }, signature);
-  }
-  return false;
+  const keyAlg = rfc9421AlgorithmOf(keyObj);
+  if (keyAlg === null) return false;
+  if (declaredAlg !== undefined && declaredAlg !== keyAlg.alg) return false;
+  if (signature.length !== keyAlg.signatureLength) return false;
+  assertRuntimeCanCompute(keyObj);
+  if (keyAlg.digest === null) return cryptoVerify(null, base, keyObj, signature);
+  return cryptoVerify(keyAlg.digest, base, { key: keyObj, dsaEncoding: 'ieee-p1363' }, signature);
 }
 
 type KeyWindow = { activatedAt: unknown; retiredAt: unknown };
@@ -427,8 +492,9 @@ function insideKeyWindow(createdSeconds: number, window: KeyWindow): boolean {
 }
 
 /**
- * Verify an RFC 9421 webhook delivery (ed25519 or ecdsa-p256-sha256), the
- * non-repudiable signing tier for settlement events. Recomputes the
+ * Verify an RFC 9421 webhook delivery (ml-dsa-87, ml-dsa-65,
+ * ecdsa-p384-sha384, ed25519 or ecdsa-p256-sha256), the non-repudiable
+ * signing tier for settlement events. Recomputes the
  * Content-Digest over the raw body, reconstructs the RFC 9421 signature base,
  * resolves the public key by `keyid`, verifies the signature under the
  * algorithm that key commits to, and enforces the `created` replay window.
@@ -445,7 +511,7 @@ function insideKeyWindow(createdSeconds: number, window: KeyWindow): boolean {
  * @returns true only if the signature, digest, replay window and key window all hold.
  * @throws {SignatureAlgorithmUnavailableError} when this host cannot compute
  *   the key's algorithm (typically an active OpenSSL FIPS provider, which
- *   carries no EdDSA). Nothing was checked, so the delivery is neither
+ *   carries no EdDSA, or a Node.js build without ML-DSA). Nothing was checked, so the delivery is neither
  *   verified nor refuted: on such a host a forgery throws exactly as a valid
  *   delivery does. Catch it, or an unhandled rejection will end the process
  *   on Express 4 / plain `http`.

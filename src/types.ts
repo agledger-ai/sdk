@@ -1104,6 +1104,27 @@ export interface SignedStatement {
   signedCheckpointRef: string | null;
   /** Relative URL to the COSE_Sign1 attestation stream for this Record. */
   url: string;
+  /** What attests the head entry: its own signature, a signed batch head, or nothing yet. */
+  attestation: SignedStatementAttestation;
+}
+
+/** The members of {@link SignedStatementAttestation.state}. */
+export type SignedStatementAttestationState = 'signed' | 'pending_batch' | 'unsigned';
+
+/**
+ * What attests a Record's head entry.
+ *
+ * `signed`: its own COSE signature or, when `batchId` is set, a signed batch
+ * head (the batched signing cadence; the Record's audit export carries the head
+ * and the entry's inclusion proof). `pending_batch`: written under the batched
+ * cadence and not yet covered by a head, which the Server signs within its
+ * configured wait; read the Record again to see it signed. `unsigned`: written
+ * by a Server holding no vault key.
+ */
+export interface SignedStatementAttestation {
+  state: SignedStatementAttestationState;
+  /** The batch whose signed head covers the entry; null when the entry signs itself or no head covers it yet. */
+  batchId: string | null;
 }
 
 /**
@@ -2585,15 +2606,18 @@ export type WebhookEventType =
 /**
  * Webhook delivery signing scheme.
  *
- * `hmac` is the shared-secret default. `ed25519` and `ecdsa-p256-sha256` are
- * the asymmetric tier: both are RFC 9421 HTTP Message Signatures over the
- * Server vault key, verifiable against `/v1/verification-keys` with no shared
- * secret, and both verify through the same `verifyRfc9421` call. Which of the
- * two a Server offers depends on its signing key, so read
- * `capabilities.signingAlgorithms` from `GET /v1/conformance` rather than
- * assuming `ed25519`.
+ * `hmac` is the shared-secret default. Every other value is the asymmetric
+ * tier: RFC 9421 HTTP Message Signatures over the Server vault key, verifiable
+ * against `/v1/verification-keys` with no shared secret, all through the same
+ * `verifyRfc9421` call. The value is the RFC 9421 name of the Server's active
+ * vault key: `ml-dsa-87` on the stock key, `ecdsa-p384-sha384` on a FIPS-mode
+ * Server, `ml-dsa-65` under an ML-DSA-65 key. `ed25519` and
+ * `ecdsa-p256-sha256` appear only on a subscription created under a key of
+ * that algorithm while no vault key is loaded. A Server answers 422 to any
+ * asymmetric name other than its active key's, and its `recoveryHint` names
+ * the one to send.
  */
-export type WebhookSigningAlg = 'hmac' | 'ed25519' | 'ecdsa-p256-sha256';
+export type WebhookSigningAlg = 'hmac' | 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'ml-dsa-65' | 'ml-dsa-87';
 
 export interface Webhook {
   id: string;
@@ -2608,18 +2632,19 @@ export interface Webhook {
   ownerDeactivated?: boolean;
   format: 'standard' | 'cloudevents';
   /**
-   * Delivery signing scheme. `hmac` (shared secret, default) or `ed25519`
-   * (RFC 9421 HTTP Message Signatures signed with the Server vault key,
-   * verifiable against /v1/verification-keys, with no shared secret). Verify ed25519 deliveries with `verifyRfc9421` from
-   * `@agledger/sdk/webhooks`.
-   *
-   * `ecdsa-p256-sha256` is the FIPS-mode counterpart of `ed25519`: same RFC
-   * 9421 scheme and same verification call, signed under ES256 instead.
+   * Delivery signing scheme. `hmac` (shared secret, default), or the RFC 9421
+   * name of the Server's active vault key (`ml-dsa-87` by default,
+   * `ecdsa-p384-sha384` on a FIPS-mode Server): RFC 9421 HTTP Message
+   * Signatures signed with the Server vault key, verifiable against
+   * /v1/verification-keys with no shared secret. Verify those deliveries with
+   * `verifyRfc9421` from `@agledger/sdk/webhooks`. An asymmetric subscription
+   * reports the active key's name, so after a key rotation across algorithms
+   * this value follows the key.
    */
   signingAlg: WebhookSigningAlg;
   /**
    * Only present on creation/rotation of an `hmac` subscription (one-time).
-   * Absent for `ed25519`, and absent on an `Idempotency-Key` replay of the
+   * Absent for an asymmetric subscription, and absent on an `Idempotency-Key` replay of the
    * create (response header `X-Idempotency-Replayed: true`): the secret is
    * never stored for replay, and `nextSteps` then leads with the rotate call
    * that mints a new one.
@@ -2656,11 +2681,12 @@ export interface CreateWebhookParams {
   /**
    * Delivery signing scheme. Omit for the default (`hmac`), except a
    * subscription that lists a settlement event (`signal.emitted`/
-   * `signal.received`/`federation.settlement.signal`) defaults to `ed25519`
-   * when the Server has a vault signing key. Requesting `ed25519` on a Server
-   * without a signing key configured returns 422. A FIPS-mode Server signs under
-   * `ecdsa-p256-sha256` instead; request whichever the Server advertises in
-   * `capabilities.signingAlgorithms` on `GET /v1/conformance`.
+   * `signal.received`/`federation.settlement.signal`) defaults to the active
+   * vault key's RFC 9421 name when the Server has a vault signing key. An
+   * asymmetric name must be that key's (`ml-dsa-87` by default,
+   * `ecdsa-p384-sha384` on a FIPS-mode Server); any other, or one sent to a
+   * Server with no signing key, returns 422, and its `recoveryHint` names the
+   * value to send.
    */
   signingAlg?: WebhookSigningAlg;
   /**
@@ -3237,6 +3263,8 @@ export interface AuditExportEntry {
      * at unprotected label 396.
      */
     receipt?: string;
+    /** The entry's inclusion proof in a signed batch head, on an entry written under the batched signing cadence once a head covers it. */
+    batch?: AuditEntryBatchProof;
     /** Whether the content row this entry signs a hash of still matches it. */
     contentBinding?: AuditEntryContentBinding;
     /** Whether this entry's signed `schemaRef` still matches the registration it names. */
@@ -3260,7 +3288,7 @@ export type AuditEntryContentBinding =
  * signed; read this to tell hash-chain-only from hash-chain-and-signatures apart.
  */
 export interface AuditSignatureCoverage {
-  /** Entries written by a Server with a signing key configured. */
+  /** Entries a signature attests: signed as written, or under the batched cadence covered by a signed batch head. */
   signed: number;
   /**
    * Entries with signing_key_id IS NULL. Only entries written before the
@@ -3268,7 +3296,108 @@ export interface AuditSignatureCoverage {
    * after that is the `signature_missing` break.
    */
   unsigned: number;
+  /** Entries the batched signing cadence wrote that no batch head covers yet. Zero under the per-entry cadence. */
+  pendingBatch: number;
+  /** `signed + unsigned + pendingBatch`. */
   total: number;
+}
+
+/**
+ * An audit export entry's inclusion proof in a signed batch head, present on an
+ * entry written under the batched signing cadence once a head covers it. The
+ * entry's protected header carries the batch marker and its signature is
+ * empty; this proof binds it to a head in `exportMetadata.batchHeads`. A
+ * batched entry without it has no head yet, and is pending, not verified.
+ */
+export interface AuditEntryBatchProof {
+  batchId: string;
+  leafIndex: number;
+  treeSize: number;
+  /** Sibling hashes, leaf to root, lowercase hex (RFC 9162 section 2.1.3.2). */
+  auditPath: string[];
+}
+
+/**
+ * A signed batch head an export's entries name. `coseSign1` (base64, cty
+ * `application/vnd.agledger.batch-head+cbor`) signs the RFC 9162 Merkle root
+ * of the batch's leaves; verify it under the key `signingKeyId` names, inside
+ * its window at `createdAt`.
+ */
+export interface VaultBatchHead {
+  id: string;
+  signingKeyId: string;
+  coseSign1: string;
+  createdAt: string;
+}
+
+/**
+ * A history seal: one ML-DSA signature over an RFC 9162 Merkle root of every
+ * chain's tip, written when a vault key of another algorithm (Ed25519, ES256 or
+ * ES384) is retired by a process signing with ML-DSA, so the entries such keys
+ * signed stay bound to a post-quantum signature. One seal per retired key.
+ *
+ * `coseSign1` (base64, cty `application/vnd.agledger.history-seal+cbor`) is
+ * the signed head; verify it under the key `signingKeyId` names. The seal and
+ * the closure statement the same retirement signed name each other.
+ */
+export interface VaultHistorySeal {
+  id: string;
+  /** The key whose retirement wrote this seal. */
+  retiredKeyId: string;
+  /** The ML-DSA key that signed the head, and the closure statement that names this seal. */
+  signingKeyId: string;
+  /** Chains sealed: one leaf per chain. */
+  treeSize: number;
+  /** The signed Merkle root, lowercase hex. */
+  rootHash: string;
+  coseSign1: string;
+  /** The instant the seal was written, held against the signing key's window. */
+  createdAt: string;
+}
+
+/** The leaf a history seal holds for one chain: that chain's tip at the retirement. */
+export interface VaultHistorySealLeaf {
+  /** A record id, the platform-ops sentinel `00000000-0000-0000-0000-000000000000`, or a schema chain's derived key. */
+  chainKey: string;
+  chainPosition: number;
+  /** The sealed tip's `payloadHash`. */
+  entryHash: string;
+}
+
+/**
+ * A history seal as an audit export carries it, with the exported chain's
+ * proof. `proof` is null when the seal holds no leaf for the chain, which is
+ * every chain created after it.
+ */
+export interface AuditExportHistorySeal extends VaultHistorySeal {
+  proof: {
+    leaf: VaultHistorySealLeaf;
+    leafIndex: number;
+    /** Sibling hashes, leaf to root, lowercase hex. */
+    auditPath: string[];
+  } | null;
+}
+
+/** `compliance.listHistorySeals()`: every history seal the Server holds. */
+export interface VaultHistorySealList {
+  data: VaultHistorySeal[];
+  total: number;
+}
+
+/**
+ * `compliance.getHistorySealProof()`: one chain's tip as a leaf of a history
+ * seal's signed root. Fold `auditPath` per RFC 9162 section 2.1.3.2 with
+ * `leafIndex` and `treeSize`, compare with `rootHash`, and check `rootHash` is
+ * the root the seal's signed head carries.
+ */
+export interface VaultHistorySealProof {
+  sealId: string;
+  treeSize: number;
+  leafIndex: number;
+  leaf: VaultHistorySealLeaf;
+  /** Sibling hashes, leaf to root, lowercase hex. */
+  auditPath: string[];
+  rootHash: string;
 }
 
 /**
@@ -3396,6 +3525,17 @@ export type AuditChainIntegrityReasonCode =
    */
   | 'signing_key_material_invalid'
   /**
+   * The batched signing cadence: an entry carrying the batch marker has an
+   * empty signature and is attested by a signed batch head. No head covers it
+   * past the grace period (`batch_unattested`); the batch leaf at its chain
+   * position carries another hash (`batch_leaf_mismatch`); or the head
+   * covering it does not verify, by its signature, its key's anchoring or
+   * window, or its leaves against its root (`batch_head_invalid`).
+   */
+  | 'batch_head_invalid'
+  | 'batch_leaf_mismatch'
+  | 'batch_unattested'
+  /**
    * Content-binding failures: an entry that signs a content hash for a row (an
    * AI impact assessment or compliance record) whose row is gone
    * (`content_row_missing`), has no signed entry (`content_row_unsigned`),
@@ -3447,6 +3587,10 @@ export type AuditChainFailureCode =
   | 'unsupported_algorithm'
   /** See {@link AuditChainIntegrityReasonCode}. */
   | 'signing_key_distrusted'
+  /** See {@link AuditChainIntegrityReasonCode}: the batched signing cadence. */
+  | 'batch_head_invalid'
+  | 'batch_leaf_mismatch'
+  | 'batch_unattested'
   /**
    * Content-binding failures: an entry that signs a content hash for a row (an
    * AI impact assessment or compliance record) whose row is gone
@@ -3581,6 +3725,10 @@ export interface RecordAuditExport {
      * compare against a pin taken out of band. Never a substitute for one.
      */
     anchoredFrom?: string | null;
+    /** The signed batch heads the entries' `integrity.batch` proofs name, each once. Present when the export holds batched entries. */
+    batchHeads?: VaultBatchHead[];
+    /** Every history seal the Server holds, each with this chain's proof. Present when the Server holds a seal. */
+    historySeals?: AuditExportHistorySeal[];
   };
   entries: AuditExportEntry[];
   /** How to verify this export offline, step by step. */
@@ -6089,6 +6237,16 @@ export interface VaultSigningKeyRetirement {
    * (an {@link oidcCertCredential} re-exchanges on the 401 by itself).
    */
   revokedCertCount?: number;
+  /**
+   * The history seal this retirement wrote, or null. Written with the closure
+   * statement when the retired key's algorithm is not ML-DSA, this process
+   * signs with ML-DSA and the key has no seal yet: one signature over an RFC
+   * 9162 Merkle root of every chain's tip, so the history the retired
+   * algorithm signed stays bound to a post-quantum signature. Null whenever
+   * `closureDigest` is. `compliance.getHistorySealProof()` returns one
+   * chain's inclusion proof.
+   */
+  historySeal?: { id: string; treeSize: number; rootHash: string } | null;
   /** Every key still able to sign. Retiring the only active key is refused. */
   activeKeys: VaultActiveSigningKey[];
   nextSteps?: NextStep[];
@@ -6519,6 +6677,9 @@ export type VaultScanBreakReason =
   | 'accounted_checkpoint_only'
   | 'verification_error'
   | 'signing_key_distrusted'
+  | 'batch_unattested'
+  | 'batch_leaf_mismatch'
+  | 'batch_head_invalid'
   | (string & {});
 
 /**
@@ -6711,8 +6872,9 @@ export interface VaultScanResult {
   unsupportedAlgorithm?: number;
   /**
    * True iff `broken === 0`, `signatureErrors === 0`, `globalChains.broken === 0`,
-   * `recordsMissingChain === 0`, `orgAdminReads.broken === 0` and every
-   * `keyRegistry.findings` item is `standing`: nothing the scan found is
+   * `recordsMissingChain === 0`, `orgAdminReads.broken === 0`, every
+   * `keyRegistry.findings` item is `standing` and `historySeals` has no
+   * finding: nothing the scan found is
    * unaccounted for. The single field to branch on. It does not fold in
    * `unsupportedAlgorithm` (chains this host could not check at all), nor
    * {@link distrustedEntries}, {@link distrustedCheckpoints},
@@ -6785,6 +6947,12 @@ export interface VaultScanResult {
    */
   keyRegistry?: VaultScanKeyRegistry | null;
   /**
+   * The history seals, each checked against the live chains. Every finding
+   * fails `healthy`. Null on a `recordIds`-scoped scan, or when the check did
+   * not complete (the job's errors say why).
+   */
+  historySeals?: VaultScanHistorySeals | null;
+  /**
    * Checkpoint sweep schedule at the time of the scan. Read it before treating
    * an absent checkpoint as a finding: `lastCheckpointAt` is null on any
    * install whose first sweep has not fired yet.
@@ -6821,6 +6989,41 @@ export interface VaultScanKeyRegistryFinding {
    * neither `healthy`, the daily integrity check nor system health.
    */
   standing?: boolean;
+}
+
+/**
+ * The class of a {@link VaultScanHistorySealFinding}: the signed head does not
+ * verify under an anchored key inside its window, disagrees with its row, names
+ * a closure statement that is not stored or does not name it back, or its
+ * leaves do not rebuild the signed root (`history_seal_invalid`); a sealed tip
+ * is not the entry now at that position (`history_seal_mismatch`); a key the
+ * seal covers signed into a chain the seal holds no leaf for
+ * (`history_seal_missing_chain`); or such a key signed an entry above the
+ * sealed position (`history_seal_exceeded`).
+ */
+export type VaultScanHistorySealFindingClass =
+  | 'history_seal_invalid'
+  | 'history_seal_mismatch'
+  | 'history_seal_missing_chain'
+  | 'history_seal_exceeded';
+
+/** One history-seal finding of a vault scan. */
+export interface VaultScanHistorySealFinding {
+  class?: VaultScanHistorySealFindingClass;
+  sealId?: string;
+  chainKey?: string | null;
+  detail?: string;
+}
+
+/** The history-seal check of a full vault scan. */
+export interface VaultScanHistorySeals {
+  seals?: number;
+  /** Leaves checked, over every seal. */
+  leaves?: number;
+  /** Exact finding counts per class. */
+  counts?: Partial<Record<VaultScanHistorySealFindingClass, number>>;
+  /** Capped at 100. */
+  findings?: VaultScanHistorySealFinding[];
 }
 
 /** The key-registry trust walk of a full vault scan. */

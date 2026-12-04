@@ -360,3 +360,102 @@ describe('RFC 9421 (ecdsa-p256-sha256) Webhook Verification', () => {
     expect(await verifyRfc9421(headers, body, rsaSpki)).toBe(false);
   });
 });
+
+describe('RFC 9421 Webhook Verification under the Server 4.0.0 vault keys (ecdsa-p384-sha384, ml-dsa-65, ml-dsa-87)', () => {
+  // Replicates the Server's outbound signer for each algorithm: the same
+  // signature base, `alg` set to the key's RFC 9421 name, ES384 as SHA-384
+  // over the base with raw r||s (96 bytes), and ML-DSA signing the base itself
+  // with the empty context (node:crypto's default).
+  const IDEMPOTENCY = 'x-agledger-idempotency-key';
+  const COVERED = ['content-digest', IDEMPOTENCY];
+  const contentDigest = (raw: string) => `sha-256=:${createHash('sha256').update(raw, 'utf8').digest('base64')}:`;
+  const body = '{"type":"signal.emitted","data":{"recordId":"rec-3","signal":"SETTLE"},"timestamp":"2026-12-03T00:00:00Z","id":"evt-11"}';
+  const idk = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+
+  const cases = [
+    { alg: 'ecdsa-p384-sha384', algorithm: 'ES384', coseAlgorithm: -35, kp: generateKeyPairSync('ec', { namedCurve: 'secp384r1' }), length: 96 },
+    { alg: 'ml-dsa-65', algorithm: 'ML-DSA-65', coseAlgorithm: -49, kp: generateKeyPairSync('ml-dsa-65'), length: 3309 },
+    { alg: 'ml-dsa-87', algorithm: 'ML-DSA-87', coseAlgorithm: -50, kp: generateKeyPairSync('ml-dsa-87'), length: 4627 },
+  ] as const;
+
+  function signWith(opts: { privateKey: KeyObject; alg: string; keyId: string; created?: number; dsaEncoding?: 'ieee-p1363' | 'der' }): Record<string, string> {
+    const created = opts.created ?? Math.floor(Date.now() / 1000);
+    const cd = contentDigest(body);
+    const params = `(${COVERED.map((c) => `"${c}"`).join(' ')});created=${created};keyid="${opts.keyId}";alg="${opts.alg}"`;
+    const base = Buffer.from([`"content-digest": ${cd}`, `"${IDEMPOTENCY}": ${idk}`, `"@signature-params": ${params}`].join('\n'), 'utf8');
+    const signature = opts.privateKey.asymmetricKeyType === 'ec'
+      ? edSign('sha384', base, { key: opts.privateKey, dsaEncoding: opts.dsaEncoding ?? 'ieee-p1363' })
+      : edSign(null, base, opts.privateKey);
+    return {
+      'content-digest': cd,
+      'signature-input': `sig1=${params}`,
+      signature: `sig1=:${signature.toString('base64')}:`,
+      [IDEMPOTENCY]: idk,
+    };
+  }
+
+  for (const { alg, algorithm, coseAlgorithm, kp, length } of cases) {
+    const keyId = `kid-${alg}`;
+    const spkiBase64 = kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const keys: VerificationKey[] = [
+      { keyId, algorithm, coseAlgorithm, publicKey: spkiBase64, status: 'active', activatedAt: '2026-12-01T00:00:00.000000Z', retiredAt: null, statements: [] },
+    ];
+
+    describe(alg, () => {
+      it('verifies a delivery against the SPKI key and against the key list', async () => {
+        const headers = signWith({ privateKey: kp.privateKey, alg, keyId });
+        expect(Buffer.from(headers.signature.slice('sig1=:'.length, -1), 'base64')).toHaveLength(length);
+        expect(await verifyRfc9421(headers, body, spkiBase64)).toBe(true);
+        expect(await verifyRfc9421(headers, body, keys)).toBe(true);
+        const event = await constructEventRfc9421(headers, body, keys);
+        expect(event.id).toBe('evt-11');
+      });
+
+      it('rejects a tampered body and a tampered signature', async () => {
+        const headers = signWith({ privateKey: kp.privateKey, alg, keyId });
+        expect(await verifyRfc9421(headers, body + ' ', spkiBase64)).toBe(false);
+        const sig = Buffer.from(headers.signature.slice('sig1=:'.length, -1), 'base64');
+        sig[sig.length - 1] ^= 0x01;
+        expect(await verifyRfc9421({ ...headers, signature: `sig1=:${sig.toString('base64')}:` }, body, spkiBase64)).toBe(false);
+      });
+
+      it('rejects an alg that does not name the key algorithm', async () => {
+        for (const other of ['ed25519', 'ecdsa-p256-sha256', 'ecdsa-p384-sha384', 'ml-dsa-65', 'ml-dsa-87'].filter((a) => a !== alg)) {
+          const headers = signWith({ privateKey: kp.privateKey, alg: other, keyId });
+          expect(await verifyRfc9421(headers, body, spkiBase64), other).toBe(false);
+        }
+      });
+
+      it('rejects the right alg under a key of another algorithm', async () => {
+        const headers = signWith({ privateKey: kp.privateKey, alg, keyId });
+        const other = cases.find((c) => c.alg !== alg)!;
+        const otherSpki = other.kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+        expect(await verifyRfc9421(headers, body, otherSpki)).toBe(false);
+        const p256 = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+        expect(await verifyRfc9421(headers, body, p256)).toBe(false);
+      });
+
+      it('holds the replay window at both edges', async () => {
+        const now = Math.floor(Date.now() / 1000);
+        for (const [age, ok] of [[290, true], [310, false], [-290, true], [-310, false]] as const) {
+          const headers = signWith({ privateKey: kp.privateKey, alg, keyId, created: now - age });
+          expect(await verifyRfc9421(headers, body, spkiBase64), `age ${age}s`).toBe(ok);
+        }
+      });
+    });
+  }
+
+  it('rejects a DER-encoded ES384 signature (the wire is raw r||s)', async () => {
+    const { kp } = cases[0];
+    const spkiBase64 = kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const headers = signWith({ privateKey: kp.privateKey, alg: 'ecdsa-p384-sha384', keyId: 'k', dsaEncoding: 'der' });
+    expect(await verifyRfc9421(headers, body, spkiBase64)).toBe(false);
+  });
+
+  it('fails closed on an ML-DSA-44 key, which the Server never signs deliveries with', async () => {
+    const kp = generateKeyPairSync('ml-dsa-44');
+    const spkiBase64 = kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const headers = signWith({ privateKey: kp.privateKey, alg: 'ml-dsa-44', keyId: 'k' });
+    expect(await verifyRfc9421(headers, body, spkiBase64)).toBe(false);
+  });
+});

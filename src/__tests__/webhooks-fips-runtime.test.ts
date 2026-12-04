@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as edSign, type KeyObject } from 'node:crypto';
 
 /**
  * A FIPS-locked receiver must not reject legitimate deliveries as forged.
@@ -20,8 +20,9 @@ vi.mock('@agledger/verify-core', async () => {
   );
   return {
     ...actual,
-    // A FIPS host: ES256 yes, EdDSA no.
-    runtimeCanCompute: (keyAlg: { name: string }) => keyAlg.name !== 'Ed25519',
+    // A FIPS host whose provider carries neither EdDSA nor ML-DSA-87: ES256
+    // and ES384 yes.
+    runtimeCanCompute: (keyAlg: { name: string }) => keyAlg.name !== 'Ed25519' && keyAlg.name !== 'ML-DSA-87',
   };
 });
 
@@ -82,7 +83,7 @@ describe('a receiver whose runtime cannot compute EdDSA', () => {
     expect(algorithm).toBe('Ed25519');
     expect(message).toContain('FIPS');
     expect(message).toContain('NOT a failed signature');
-    expect(message).toContain('ecdsa-p256-sha256');
+    expect(message).toContain('ecdsa-p384-sha384');
   });
 
   it('propagates through constructEventRfc9421 rather than becoming a parse failure', async () => {
@@ -132,5 +133,44 @@ describe('a receiver whose runtime cannot compute EdDSA', () => {
     await expect(verifyRfc9421(signDelivery(), body, spkiBase64)).rejects.toBeInstanceOf(
       SignatureAlgorithmUnavailableError,
     );
+  });
+});
+
+/** A delivery signed under any key, with the `alg` the Server writes for it. */
+function signUnder(privateKey: KeyObject, alg: string): Record<string, string> {
+  const created = Math.floor(Date.now() / 1000);
+  const cd = contentDigest(body);
+  const params = `(${COVERED.map((c) => `"${c}"`).join(' ')});created=${created};keyid="${keyId}";alg="${alg}"`;
+  const base = Buffer.from([`"content-digest": ${cd}`, `"${IDEMPOTENCY}": ${idk}`, `"@signature-params": ${params}`].join('\n'), 'utf8');
+  const signature = alg === 'ecdsa-p384-sha384'
+    ? edSign('sha384', base, { key: privateKey, dsaEncoding: 'ieee-p1363' })
+    : edSign(null, base, privateKey);
+  return {
+    'content-digest': cd,
+    'signature-input': `sig1=${params}`,
+    signature: `sig1=:${signature.toString('base64')}:`,
+    [IDEMPOTENCY]: idk,
+  };
+}
+
+describe('a receiver whose runtime cannot compute ML-DSA-87', () => {
+  const mlDsa = generateKeyPairSync('ml-dsa-87');
+  const mlDsaSpki = mlDsa.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+
+  it('throws before loading the key, naming the algorithm and the remedies', async () => {
+    const err = await verifyRfc9421(signUnder(mlDsa.privateKey, 'ml-dsa-87'), body, mlDsaSpki).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SignatureAlgorithmUnavailableError);
+    const { message, algorithm } = err as InstanceType<typeof SignatureAlgorithmUnavailableError>;
+    expect(algorithm).toBe('ML-DSA-87');
+    expect(message).toContain('ML-DSA');
+    expect(message).toContain('NOT a failed signature');
+    expect(message).toContain('Upgrade Node.js');
+    expect(message).toContain('ecdsa-p384-sha384');
+  });
+
+  it('still verifies the ES384 delivery the remedy names', async () => {
+    const p384 = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+    const p384Spki = p384.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    await expect(verifyRfc9421(signUnder(p384.privateKey, 'ecdsa-p384-sha384'), body, p384Spki)).resolves.toBe(true);
   });
 });

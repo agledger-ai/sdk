@@ -15,6 +15,8 @@ import type {
   SchemaChainExport,
   SchemaChainExportParams,
   VaultCheckpoint,
+  VaultHistorySealList,
+  VaultHistorySealProof,
   ListVaultCheckpointsParams,
   Page,
   CursorListParams,
@@ -127,6 +129,29 @@ export class ComplianceResource {
    */
   exportSchemaChain(params?: SchemaChainExportParams, options?: RequestOptions): Promise<SchemaChainExport> {
     return this.http.get<SchemaChainExport>('/v1/audit-vault/schema-chain/export', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * List the history seals: each a post-quantum (ML-DSA) signature over the
+   * tip of every chain, written when a vault key of another algorithm
+   * (Ed25519, ES256 or ES384) was retired. One seal per retired key, so the
+   * list is complete in one call. Verify each `coseSign1` under the key
+   * `signingKeyId` names at `GET /v1/verification-keys`. Needs
+   * `compliance:read` (admin or platform).
+   */
+  listHistorySeals(options?: RequestOptions): Promise<VaultHistorySealList> {
+    return this.http.get<VaultHistorySealList>('/v1/audit-vault/history-seals', undefined, options);
+  }
+
+  /**
+   * Inclusion proof of one chain's tip in a history seal. `chainKey` is a
+   * record id, the platform-ops sentinel
+   * `00000000-0000-0000-0000-000000000000`, or a schema chain's derived key
+   * (the `recordId` its checkpoints carry). A seal that holds no leaf for the
+   * chain, or a chain outside the caller's org, answers 404.
+   */
+  getHistorySealProof(sealId: string, chainKey: string, options?: RequestOptions): Promise<VaultHistorySealProof> {
+    return this.http.get<VaultHistorySealProof>(path`/v1/audit-vault/history-seals/${sealId}/proof`, { chainKey }, options);
   }
 
   /**

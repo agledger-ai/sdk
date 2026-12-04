@@ -424,12 +424,14 @@ if (!isValid) return res.status(401).end();
 An empty or blank secret throws `ConfigurationError` rather than verifying, so
 a receiver started with `WEBHOOK_SECRET` set but empty fails loudly.
 
-**Asymmetric** (`signingAlg: 'ed25519'` or `'ecdsa-p256-sha256'`) is RFC 9421
-HTTP Message Signatures signed with the Server's vault key. The receiver holds
-no secret and verifies against the Server's published public key, so it can
-check the Server's signature on its own. Settlement-event subscriptions
-default to this when the Server has a vault signing key. The wire `alg`
-reflects the Server's active key; `verifyRfc9421` handles both.
+**Asymmetric** (`signingAlg` set to the RFC 9421 name of the Server's vault
+key: `'ml-dsa-87'` by default, `'ecdsa-p384-sha384'` on a FIPS-mode Server,
+`'ml-dsa-65'` under an ML-DSA-65 key) is RFC 9421 HTTP Message Signatures
+signed with that key. The receiver holds no secret and verifies against the
+Server's published public key, so it can check the Server's signature on its
+own. Settlement-event subscriptions default to this when the Server has a
+vault signing key. The wire `alg` is the Server's active key's; `verifyRfc9421`
+handles every one, and `ed25519` and `ecdsa-p256-sha256` deliveries too.
 
 ```typescript
 import { verifyRfc9421, SignatureAlgorithmUnavailableError } from '@agledger/sdk/webhooks';
@@ -455,7 +457,8 @@ try {
 
 `verifyRfc9421` recomputes the RFC 9530 Content-Digest over the body, reconstructs
 the RFC 9421 signature base, verifies the signature under the algorithm the
-resolved key commits to (Ed25519 or ES256), and enforces the
+resolved key commits to (ML-DSA-87, ML-DSA-65, ES384, Ed25519 or ES256; the
+delivery's `alg` must name that same algorithm), and enforces the
 `created` replay window (default/max 300s). Given the key list, it also holds
 `created` to the signing key's `[activatedAt, retiredAt]` window, with 300s
 allowed at each edge, so a key retired between signing and your fetch still
@@ -465,12 +468,14 @@ RFC 8941 structured fields itself and rebuilds the signature base from the parse
 
 If the host runtime cannot compute the key's algorithm, both functions throw
 `SignatureAlgorithmUnavailableError` instead of returning `false`. The usual
-cause is an active OpenSSL FIPS provider, which carries no EdDSA. This is
+causes are an active OpenSSL FIPS provider, which carries no EdDSA, and a
+Node.js build without ML-DSA. This is
 deliberately not a verification failure: returning `false` would make the
 standard `if (!ok) return 401` reject every legitimate delivery as forged, when
 the fault is in the receiver's configuration rather than the sender's
-signature. Terminate the signature on an unrestricted host, or configure the
-sender for `ecdsa-p256-sha256`, which FIPS does permit.
+signature. Upgrade Node.js, terminate the signature on an unrestricted host, or
+have the Server sign under an ES384 vault key (`ecdsa-p384-sha384`), which a
+FIPS provider computes.
 
 Note that on such a host **no** delivery can be classified, valid or forged.
 The check has to run before signature verification, so a genuine forgery

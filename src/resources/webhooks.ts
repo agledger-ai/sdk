@@ -23,10 +23,11 @@ export class WebhooksResource {
   /**
    * Register a new webhook subscription.
    *
-   * Set `signingAlg: 'ed25519'` for non-repudiable RFC 9421 deliveries signed
-   * with the Server vault key (verify them with `verifyRfc9421` from
-   * `@agledger/sdk/webhooks`). Settlement-event subscriptions default to
-   * `ed25519` when the Server has a vault signing key.
+   * Set `signingAlg` to the RFC 9421 name of the Server's vault key
+   * (`ml-dsa-87` by default, `ecdsa-p384-sha384` on a FIPS-mode Server) for
+   * non-repudiable RFC 9421 deliveries signed with that key (verify them with
+   * `verifyRfc9421` from `@agledger/sdk/webhooks`). Settlement-event
+   * subscriptions default to it when the Server has a vault signing key.
    */
   create(params: CreateWebhookParams, options?: RequestOptions): Promise<Webhook> {
     return this.http.post<Webhook>('/v1/webhooks', params, options);
