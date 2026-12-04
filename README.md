@@ -252,7 +252,7 @@ reusable either way.
 | `client.drift` | Agent drift: what an agent did this window against the window before (`getAgent`, `listFleet`, `listAllFleet`), plus per-record history |
 | `client.events` | List audit events |
 | `client.schemas` | Browse, register, version, disable/enable (a Type or one version of it), and validate against Type schemas |
-| `client.compliance` | Compliance exports, EU AI Act assessments, SIEM stream, bulk audit vault export (`exportAuditVault`, `exportAuditVaultAll`) and schema-registry chain export (`exportSchemaChain`) |
+| `client.compliance` | Compliance exports, EU AI Act assessments, SIEM stream, bulk audit vault export (`exportAuditVault`, `exportAuditVaultAll`, and `exportAuditVaultPages` for whole pages to verify) and schema-registry chain export (`exportSchemaChain`, `exportSchemaChainPages`) |
 | `client.audit` | Org-admin reads checkpoints (SCITT-style signed tree heads) |
 | `client.auth` | `GET /v1/auth/me` + key rotation |
 | `client.discovery` | Unauthenticated metadata: `getScopeProfiles()`, protocol conformance (`getConformance()`), `getLifecycle()`, and the Server's federation key history (`getFederationKeys()`, needs a Server 2.2 or later) |
@@ -547,8 +547,9 @@ the same export on a host whose runtime computes the algorithm. Anything else
 failing beside them makes the verdict `'failed'`.
 
 ```ts
-import { unverifiableDetail } from '@agledger/sdk/verify';
+import { unverifiableDetail, verifyExport } from '@agledger/sdk/verify';
 
+const result = verifyExport(await client.records.getAuditExport(recordId));
 if (result.verdict === 'unverifiable') {
   console.warn(unverifiableDetail(result.uncomputable));
 }
@@ -667,10 +668,12 @@ refuses the export's embedded keys, and `{ requireKeyId: 'key-id' }` rejects an
 export signed by an unexpected key. A malformed anchor, distrusted key or key
 list throws `TypeError`, and so does a page of `GET /v1/audit-vault/export` or
 `GET /v1/audit-vault/schema-chain/export`, which is not one record's audit
-export: its message names the export and no verdict is reached. To ask before
-verifying, `auditVaultExportKind(document)` (also from `@agledger/sdk/verify`)
-returns `'bulk'`, `'schema-chain'` or `null`, and `NOT_A_RECORD_EXPORT[kind]`
-is the sentence the throw carries.
+export: its message names the export and no verdict is reached. Verify such
+pages with `verifyBulkExport` or `verifySchemaChainExport` (see
+[Walks of the bulk and schema-chain exports](#walks-of-the-bulk-and-schema-chain-exports)).
+To ask before verifying, `auditVaultExportKind(document)` (also from
+`@agledger/sdk/verify`) returns `'bulk'`, `'schema-chain'` or `null`, and
+`NOT_A_RECORD_EXPORT[kind]` is the sentence the throw carries.
 
 Entries written under an OIDC cert also carry the agent's own signature over
 the request body. Pass the cert's public key as `agentKeys` to re-check it
@@ -723,6 +726,141 @@ cut from the end with them deleted passes on its own. Pass
 `expectedEntryCount` with a count taken out of band (the record's entry count
 from the Server, or an earlier export) and a different number of entries fails
 `CHAIN_POSITION_GAP`.
+
+### Anchor documents and compliance records
+
+An export's checkpoint coverage fields are held to its entries and checkpoint
+(`CHECKPOINT_COVERAGE_MISMATCH`, reported in `result.checkpointCoverage`), and
+each acknowledgement of lost history it carries is verified from its own
+envelope (`REWIND_ACKNOWLEDGEMENT_INVALID`, `result.acknowledgedRewinds`).
+Two options hold it to more.
+
+`anchorDocuments` holds the record's chain to the Server's anchor bucket. Copy
+the objects under `vault-anchors/` out of the bucket and pass each as
+`{ source, document, objectKey }`, with the bucket key read from its path by
+`anchorObjectKeyOfPath`. Each document whose checkpoint verifies under the
+export's keys, signed at or before the export's `anchorsJudgedThroughIat`, is
+compared with the chain: a document above the last entry fails
+`ANCHOR_CHAIN_CUT`, one whose tip is not the entry at its position
+`ANCHOR_CHAIN_REWRITTEN`, and two at one position over different tips
+`ANCHOR_FORK`, unless a verified acknowledgement of lost history accounts for
+it. Every other document is listed as not comparable, with its reason.
+
+`complianceRecords` takes what `compliance.getRecord()` or
+`compliance.listRecords()` returns and holds each compliance record's body to
+the `COMPLIANCE_ATTESTATION` entry that names it: its attestation must hash
+(SHA-256 over RFC 8785) to the signed `contentHash` (`CONTENT_HASH_MISMATCH`)
+and its fields must be the signed ones (`CONTENT_FIELD_DRIFT`); a compliance
+record of this record that no entry names fails `CONTENT_ROW_UNSIGNED`, and a
+malformed binding `CONTENT_BINDING_MALFORMED`. `result.attestations` lists each
+content-bound entry with the Server's own unsigned `contentBinding` answer
+beside it, outside the verdict.
+
+```typescript
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { anchorObjectKeyOfPath, verifyExport, type AnchorDocumentInput } from '@agledger/sdk/verify';
+
+// aws s3 cp --recursive s3://<bucket>/vault-anchors/ ./vault-anchors/
+const dir = './vault-anchors';
+const anchorDocuments: AnchorDocumentInput[] = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+  .filter((f) => f.endsWith('.json'))
+  .map((f) => {
+    const objectKey = anchorObjectKeyOfPath(relative(dir, join(dir, f)));
+    return { source: f, document: JSON.parse(readFileSync(join(dir, f), 'utf8')), ...(objectKey ? { objectKey } : {}) };
+  });
+
+const exp = await client.records.getAuditExport(recordId);
+const complianceRecords = await client.compliance.listRecords(recordId);
+const result = verifyExport(exp, {
+  trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
+  anchorDocuments,
+  complianceRecords,
+});
+
+console.log(result.anchors.counts); // { agree, disagree, accounted, notComparable }
+for (const v of result.anchors.verdicts) console.log(v.kind, v.position, v.detail);
+for (const e of result.attestations.entries) console.log(e.body, e.detail); // 'matched' when the body is the signed one
+```
+
+### Walks of the bulk and schema-chain exports
+
+`verifyBulkExport` verifies a walk of `GET /v1/audit-vault/export`, and
+`verifySchemaChainExport` one of `GET /v1/audit-vault/schema-chain/export`:
+every page, from the first to the one whose `nextCursor` is null, in the order
+the walk served them. `compliance.exportAuditVaultPages()` and
+`compliance.exportSchemaChainPages()` yield those pages whole, each with the
+keys and key statements its entries verify under (`exportAuditVaultAll()`
+yields entries alone, which verify against nothing). A held-back page is
+yielded too, and its cursor resent after `retryAfterSeconds`.
+
+```typescript
+import { verifyBulkExport, type VerifyBulkExportResult } from '@agledger/sdk/verify';
+import type { AuditVaultExportPage } from '@agledger/sdk';
+
+const pages: AuditVaultExportPage[] = [];
+for await (const page of client.compliance.exportAuditVaultPages({ from: '2026-12-01T00:00:00Z' })) {
+  pages.push(page);
+}
+const result: VerifyBulkExportResult = verifyBulkExport(pages, {
+  trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
+});
+
+if (result.verdict === null) {
+  console.log('The walk holds no entries: nothing was verified.');
+} else {
+  console.log(result.verdict, `${result.verifiedEntries}/${result.totalEntries} entries`);
+  if (!result.walk.complete) console.warn('Not established as complete:', result.walk.incomplete);
+  for (const chain of result.chains) {
+    if (chain.result.verdict !== 'trusted') {
+      console.warn(chain.chainKey, chain.extent, chain.result.verdict, chain.sliceReason ?? chain.result.brokenAt?.code);
+    }
+  }
+}
+```
+
+Each chain the walk holds is verified as `verifyExport` verifies a record
+export of its entries, with the keys every page carries merged; bytes that
+differ between pages under one id fail `EXPORT_PAGE_CONFLICT`. `result.chains`
+gives each chain's `extent`: `'whole'` when the walk holds it from position 1
+to the end of the walk, `'slice'` when it does not (a `from` filter, any `to`
+bound, or a walk that stops early), with `sliceReason`. A slice's entries and
+links are verified, and it reads `'unanchored'` at best. `result.walk` says
+whether the walk is established as complete, and `walk.incomplete` why not (a
+last page with a `nextCursor`, a held-back last page, or a cursor that does not
+follow the page before it). `result.verdict` is the worst chain's, `'failed'`
+on any finding on the pages themselves (`result.findings`), and `null` when the
+walk holds no entries, since nothing was verified.
+
+`exportDate` is when the last page was read (RFC 3339): a batched entry with no
+inclusion proof yet, written within 300 seconds before it, reads as waiting for
+its batch head. Without it each such entry fails `BATCH_UNATTESTED`, and
+`result.readTime.undated` lists them. Each page's NDJSON text
+(`?format=ndjson`) is accepted in place of the parsed page.
+`result.serverStatement` is what the pages stated about themselves, unsigned and
+no part of the verdict.
+
+A schema-chain walk is also held to the org id its entries sign
+(`result.orgId`) and to the checkpoint key derived from it
+(`result.checkpointKey`, `schemaCheckpointKey(orgId)`), and `expectedEntryCount`
+holds it to a length taken out of band:
+
+```typescript
+import { verifySchemaChainExport } from '@agledger/sdk/verify';
+import type { SchemaChainExport } from '@agledger/sdk';
+
+const orgId = '01a23f95-ffb9-7fd5-99db-01662f3642a7';
+const schemaPages: SchemaChainExport[] = [];
+for await (const page of client.compliance.exportSchemaChainPages({ orgId })) schemaPages.push(page);
+const schemaResult = verifySchemaChainExport(schemaPages, {
+  trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
+});
+console.log(schemaResult.verdict, schemaResult.orgId, schemaResult.checkpointKey, schemaResult.walk.complete);
+```
+
+`anchorDocuments`, `complianceRecords` and, on a bulk walk,
+`expectedEntryCount` are a record export's: a walk throws `TypeError` on them,
+as on any option it does not read.
 
 ## SCITT / SCRAPI
 

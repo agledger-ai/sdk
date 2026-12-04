@@ -8393,12 +8393,6 @@ export interface SchemaChainExport {
 }
 
 /**
- * One page of `compliance.exportAuditVault()`. A page never serves an entry
- * ordered after one a transaction still in flight could commit, so it can come
- * back short or empty with `hasMore: true`; `heldBack` says that is why, and
- * `retryAfterSeconds` how long to wait before sending `nextCursor` again.
- */
-/**
  * One entry of `compliance.exportAuditVault()`: a chain entry of any Record,
  * of the platform-ops chain or of a schema chain, flat rather than under
  * `integrity` as on a per-Record export. `entryType` is open: the platform-ops
@@ -8457,6 +8451,12 @@ export interface AuditVaultExportMetadata {
   [key: string]: unknown;
 }
 
+/**
+ * One page of `compliance.exportAuditVault()`. A page never serves an entry
+ * ordered after one a transaction still in flight could commit, so it can come
+ * back short or empty with `hasMore: true`; `heldBack` says that is why, and
+ * `retryAfterSeconds` how long to wait before sending `nextCursor` again.
+ */
 export interface AuditVaultExportPage {
   data: AuditVaultExportEntry[];
   exportMetadata: AuditVaultExportMetadata;

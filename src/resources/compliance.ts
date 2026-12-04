@@ -98,7 +98,18 @@ export class ComplianceResource {
    * `nextCursor` again. The auto-paginating walk over this route does that for
    * you and raises `StreamHeldBackError` when the Server holds the stream
    * back too long. A 503 `STREAM_WATERMARK_UNAVAILABLE` served no page: retry
-   * the same request.
+   * the same request. To verify the export offline, walk it a page at a time
+   * with {@link exportAuditVaultPages} and hand the pages to
+   * `verifyBulkExport` from `@agledger/sdk/verify`.
+   *
+   * @example Verify the pages of a walk
+   * ```ts
+   * import { verifyBulkExport } from '@agledger/sdk/verify';
+   *
+   * const pages = [];
+   * for await (const page of client.compliance.exportAuditVaultPages()) pages.push(page);
+   * console.log(verifyBulkExport(pages, { trustAnchors: [pin] }).verdict);
+   * ```
    */
   exportAuditVault(params?: AuditVaultExportParams, options?: RequestOptions): Promise<AuditVaultExportPage> {
     return this.http.get<AuditVaultExportPage>('/v1/audit-vault/export', params as Record<string, unknown>, options);
@@ -120,6 +131,33 @@ export class ComplianceResource {
   }
 
   /**
+   * The walk of {@link exportAuditVaultAll}, a whole page at a time: each page
+   * as the Server sent it, `exportMetadata` (the signing keys and key
+   * statements the entries verify under) and `chainMetadata` included, and a
+   * held-back page yielded before its cursor is resent. Collect every page and
+   * hand them to `verifyBulkExport` from `@agledger/sdk/verify`, which
+   * verifies each chain the walk holds and says whether the walk is complete.
+   * `maxPages` stops the walk early on purpose; a page that ends the walk with
+   * a `nextCursor` then reads as an incomplete walk, never a whole one.
+   *
+   * @example Verify a whole walk of the bulk export
+   * ```ts
+   * import { verifyBulkExport } from '@agledger/sdk/verify';
+   *
+   * const pages = [];
+   * for await (const page of client.compliance.exportAuditVaultPages({ from: '2026-12-01T00:00:00Z' })) pages.push(page);
+   * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+   * console.log(result.verdict, result.walk.complete, result.chains.length);
+   * ```
+   */
+  exportAuditVaultPages(
+    params?: Omit<AuditVaultExportParams, 'cursor' | 'format'>,
+    options?: RequestOptions & Pick<AutoPaginateOptions, 'maxPages'>,
+  ): AsyncGenerator<AuditVaultExportPage, void, undefined> {
+    return this.http.paginatePages<AuditVaultExportPage>('/v1/audit-vault/export', params, options);
+  }
+
+  /**
    * Export one org's schema-registry chain, paginated: the `SCHEMA_REGISTERED`
    * and `SCHEMA_IMPORTED` Signed Statements its registrations wrote and the
    * `SCHEMA_DIGEST_MISMATCH` entries for a federation import the Server
@@ -130,6 +168,30 @@ export class ComplianceResource {
    */
   exportSchemaChain(params?: SchemaChainExportParams, options?: RequestOptions): Promise<SchemaChainExport> {
     return this.http.get<SchemaChainExport>('/v1/audit-vault/schema-chain/export', params as Record<string, unknown>, options);
+  }
+
+  /**
+   * Every page of {@link exportSchemaChain}, from the first to the one whose
+   * `nextCursor` is null, each as the Server sent it. Hand them to
+   * `verifySchemaChainExport` from `@agledger/sdk/verify`, which verifies the
+   * chain, holds it to the org id its entries sign, and says whether the walk
+   * is complete.
+   *
+   * @example Verify one org's schema-registry chain
+   * ```ts
+   * import { verifySchemaChainExport } from '@agledger/sdk/verify';
+   *
+   * const pages = [];
+   * for await (const page of client.compliance.exportSchemaChainPages({ orgId })) pages.push(page);
+   * const result = verifySchemaChainExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+   * console.log(result.verdict, result.orgId, result.serverStatement.total);
+   * ```
+   */
+  exportSchemaChainPages(
+    params?: Omit<SchemaChainExportParams, 'cursor' | 'format'>,
+    options?: RequestOptions & Pick<AutoPaginateOptions, 'maxPages'>,
+  ): AsyncGenerator<SchemaChainExport, void, undefined> {
+    return this.http.paginatePages<SchemaChainExport>('/v1/audit-vault/schema-chain/export', params, options);
   }
 
   /**

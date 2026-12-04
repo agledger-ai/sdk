@@ -591,23 +591,49 @@ export class HttpClient {
     params?: Record<string, unknown>,
     options?: RequestOptions & AutoPaginateOptions,
   ): AsyncGenerator<T, void, undefined> {
+    const maxItems = options?.maxItems;
+    if (maxItems !== undefined && (!Number.isInteger(maxItems) || maxItems < 1)) {
+      throw new RangeError('maxItems must be an integer, 1 or more.');
+    }
+    let itemsYielded = 0;
+    for await (const raw of this.paginatePages<unknown>(path, params, options)) {
+      for (const item of this.normalizePage<T>(raw).data) {
+        yield item;
+        itemsYielded++;
+        if (maxItems !== undefined && itemsYielded >= maxItems) return;
+      }
+    }
+  }
+
+  /**
+   * Async iterator over the whole pages of a cursor-paginated route, each the
+   * response body as the Server sent it. {@link paginate} is built on it, so the
+   * walk follows the same rules: `maxPages` and the runaway guard, the
+   * {@link PaginationLimitError} on a page that reports more rows with no
+   * cursor, and the held-back pages of the bulk audit export, each yielded as
+   * it came, then the same cursor resent after `retryAfterSeconds`, or
+   * {@link StreamHeldBackError} past 300 seconds or 20 held-back pages in a row.
+   */
+  async *paginatePages<P>(
+    path: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions & Pick<AutoPaginateOptions, 'maxPages'>,
+  ): AsyncGenerator<P, void, undefined> {
     const ceilingIsDefault = options?.maxPages === undefined;
     const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES;
     if (!Number.isInteger(maxPages) || maxPages < 1) {
       throw new RangeError('maxPages must be an integer, 1 or more.');
     }
-    const maxItems = options?.maxItems;
-    if (maxItems !== undefined && (!Number.isInteger(maxItems) || maxItems < 1)) {
-      throw new RangeError('maxItems must be an integer, 1 or more.');
-    }
     let cursor: string | undefined;
     let pagesRead = 0;
-    let itemsYielded = 0;
+    let itemsRead = 0;
     let heldBackPages = 0;
 
     while (pagesRead < maxPages) {
       const pageParams = { ...params, ...(cursor ? { cursor } : {}) };
-      const { page, envelope } = await this.getPageWithEnvelope<T>(path, pageParams, options);
+      const raw = await this.get<unknown>(path, pageParams, options);
+      const page = this.normalizePage<unknown>(raw);
+      const envelope = raw && !Array.isArray(raw) && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
       // A held-back page (the bulk audit export) stopped short of entries a
       // long transaction on the Server has not committed: the walk is not
       // done, and the same cursor resumes it after `retryAfterSeconds`. An
@@ -620,13 +646,10 @@ export class HttpClient {
           typeof envelope.retryAfterSeconds === 'number' && envelope.retryAfterSeconds >= 0
             ? envelope.retryAfterSeconds
             : HELD_BACK_DEFAULT_WAIT_SECONDS;
-        for (const item of page.data) {
-          yield item;
-          itemsYielded++;
-          if (maxItems !== undefined && itemsYielded >= maxItems) return;
-        }
+        yield raw as P;
+        itemsRead += page.data.length;
         if (wait > HELD_BACK_MAX_WAIT_SECONDS || heldBackPages > HELD_BACK_MAX_PAGES) {
-          throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsYielded);
+          throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsRead);
         }
         await this.sleep(wait * 1000, options?.signal, options?.idempotencyKey);
         cursor = resume;
@@ -635,20 +658,17 @@ export class HttpClient {
       heldBackPages = 0;
       pagesRead++;
 
-      for (const item of page.data) {
-        yield item;
-        itemsYielded++;
-        if (maxItems !== undefined && itemsYielded >= maxItems) return;
-      }
+      yield raw as P;
+      itemsRead += page.data.length;
 
       if (!page.hasMore) return;
       if (!page.nextCursor) {
         throw new PaginationLimitError(
           path,
           pagesRead,
-          itemsYielded,
+          itemsRead,
           maxPages,
-          `Pagination of ${path} stopped after ${itemsYielded} item(s): the response says more rows ` +
+          `Pagination of ${path} stopped after ${itemsRead} item(s): the response says more rows ` +
             `exist but carries no cursor to continue from, so the rows yielded are a prefix of the listing.`,
         );
       }
@@ -657,7 +677,7 @@ export class HttpClient {
 
     // Fell out of the loop, which only happens with a cursor still in hand.
     if (ceilingIsDefault) {
-      throw new PaginationLimitError(path, pagesRead, itemsYielded, maxPages);
+      throw new PaginationLimitError(path, pagesRead, itemsRead, maxPages);
     }
   }
 

@@ -1,5 +1,6 @@
 /**
- * Offline verification of an AGLedger record audit export.
+ * Offline verification of an AGLedger record audit export, and of a walk of
+ * the bulk or schema-chain export.
  *
  * Thin adapter over `@agledger/verify-core`: the single shared verification
  * core (COSE_Sign1 / RFC 9052 hash-chain walk, ML-DSA, ES384, ES256 or
@@ -7,8 +8,10 @@
  * MCP server, and `@agledger/verify`
  * also build on. This module maps the SDK's `RecordAuditExport` response type
  * onto the core's structural input and re-exports the option and result types
- * so `@agledger/sdk/verify` keeps a stable surface. Beside `verifyExport` it
- * re-exports the five values a caller needs to read a document and a result
+ * so `@agledger/sdk/verify` keeps a stable surface. `verifyBulkExport` and
+ * `verifySchemaChainExport` do the same for the pages of
+ * `compliance.exportAuditVaultPages()` and `compliance.exportSchemaChainPages()`.
+ * Beside them it re-exports the values a caller needs to read a document and a result
  * without catching an exception: `auditVaultExportKind` and
  * `NOT_A_RECORD_EXPORT` say what a document that is not a record's audit
  * export is, `pinPredatesDetail` words the result of a pin from before the
@@ -21,15 +24,40 @@
  * sha256 of the envelope bytes; the per-entry signature is the COSE signature
  * itself.
  */
-import { verifyAuditExport } from '@agledger/verify-core';
+import {
+  verifyAuditExport,
+  verifyBulkExport as coreVerifyBulkExport,
+  verifySchemaChainExport as coreVerifySchemaChainExport,
+} from '@agledger/verify-core';
 
-export { NODE_FLOOR, NOT_A_RECORD_EXPORT, auditVaultExportKind, belowFloorNotice, pinPredatesDetail, runtimeBelowFloor, uncomputableNote, unverifiableDetail } from '@agledger/verify-core';
+export {
+  NODE_FLOOR,
+  NOT_A_RECORD_EXPORT,
+  anchorObjectKeyOfPath,
+  auditVaultExportKind,
+  belowFloorNotice,
+  pinPredatesDetail,
+  readComplianceRecords,
+  runtimeBelowFloor,
+  schemaCheckpointKey,
+  uncomputableNote,
+  unverifiableDetail,
+} from '@agledger/verify-core';
 export type { RuntimeBelowFloor } from '@agledger/verify-core';
-import type { VerifyExportOptions, VerifyExportResult } from '@agledger/verify-core';
-import type { RecordAuditExport } from '../types.js';
+import type {
+  BulkExportPage,
+  ExportWalkInput,
+  SchemaChainExportPage,
+  VerifyBulkExportOptions as CoreVerifyBulkExportOptions,
+  VerifyBulkExportResult,
+  VerifyExportOptions as CoreVerifyExportOptions,
+  VerifyExportResult,
+  VerifySchemaChainExportOptions as CoreVerifySchemaChainExportOptions,
+  VerifySchemaChainExportResult,
+} from '@agledger/verify-core';
+import type { AuditVaultExportPage, ComplianceRecord, RecordAuditExport, SchemaChainExport } from '../types.js';
 
 export type {
-  VerifyExportOptions,
   VerifyExportResult,
   EntryVerificationResult,
   SuppliedKeyEntry,
@@ -52,7 +80,142 @@ export type {
   ReceiptCounts,
   Uncomputable,
   UncomputableAlgorithm,
+  AnchorDocumentInput,
+  AnchorVerdict,
+  AnchorDisagreementCode,
+  AnchorNotComparableReason,
+  AcknowledgementReport,
+  AcknowledgementVerdict,
+  ExportAnchorsReport,
+  CheckpointCoverageReport,
+  ComplianceRecordInput,
+  AttestationReport,
+  AttestationEntryReport,
+  VerifyBulkExportResult,
+  VerifySchemaChainExportResult,
+  ExportChainResult,
+  ExportWalkReport,
+  ExportWalkFinding,
+  ExportWalkResultBase,
+  ExportReadTime,
+  ExportWalkInput,
+  BulkExportPage,
+  SchemaChainExportPage,
+  ExportPageRow,
+  ExportPageMetadata,
 } from '@agledger/verify-core';
+
+/**
+ * The options of {@link verifyExport}: verify-core's, with `complianceRecords`
+ * also taking what `compliance.getRecord()` and `compliance.listRecords()`
+ * return as they are.
+ */
+export type VerifyExportOptions = Omit<CoreVerifyExportOptions, 'complianceRecords'> & {
+  complianceRecords?:
+    | CoreVerifyExportOptions['complianceRecords']
+    | ComplianceRecord
+    | ReadonlyArray<ComplianceRecord>
+    | { data: ReadonlyArray<ComplianceRecord> };
+};
+
+/**
+ * The options of {@link verifyBulkExport}: those of `verifyExport` that apply
+ * to every chain of a walk, and `exportDate`. A walk carries no checkpoint
+ * read time to judge an anchor by and holds many chains, so `anchorDocuments`,
+ * `complianceRecords` and `expectedEntryCount` are a record export's alone.
+ */
+export type VerifyBulkExportOptions = Omit<CoreVerifyBulkExportOptions, 'anchorDocuments' | 'complianceRecords'>;
+
+/**
+ * The options of {@link verifySchemaChainExport}: those of
+ * {@link VerifyBulkExportOptions}, and `expectedEntryCount`, the chain's
+ * length taken out of band.
+ */
+export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOptions, 'anchorDocuments' | 'complianceRecords'>;
+
+/**
+ * Verify a walk of the bulk audit export (`GET /v1/audit-vault/export`)
+ * offline: the pages `compliance.exportAuditVaultPages()` yields, from the
+ * first to the one whose `nextCursor` is null, in the order the walk served
+ * them (the order that method yields them): each page's cursor is held to the
+ * page before it. A page may also be given as the NDJSON text of
+ * `?format=ndjson`, and one page alone is a walk of one page.
+ *
+ * Each chain the walk holds is verified as `verifyExport` verifies a record
+ * export of its entries, with the keys and key statements every page carries
+ * merged; bytes that differ between pages under one id fail
+ * `EXPORT_PAGE_CONFLICT`. `result.chains` lists each chain with its
+ * `extent`: `'whole'` when the walk holds it from position 1 to the walk's
+ * end, `'slice'` otherwise (a `from` filter, a walk begun past its first
+ * page, any `to` bound, or a walk that stops early), with `sliceReason`. A
+ * slice's entries and links are verified and it reads `'unanchored'` at best.
+ * `result.walk` says whether the walk is established as complete
+ * (`walk.incomplete` gives each reason: a last page with a `nextCursor`, a
+ * held-back last page, a cursor that does not follow the page before it).
+ * `result.verdict` is the worst chain's, and `'failed'` on any finding on the
+ * pages themselves (`result.findings`); it is `null` when the walk holds no
+ * entries (`result.empty`), since nothing was verified. Read `verdict`.
+ *
+ * `options.exportDate` is when the last page was read (RFC 3339): a batched
+ * entry with no inclusion proof yet, written within 300 seconds before it,
+ * reads as waiting for its batch head. Without it each such entry fails
+ * `BATCH_UNATTESTED` and `result.readTime.undated` lists them. An option this
+ * function does not read throws `TypeError`, as on `verifyExport`.
+ *
+ * `result.serverStatement.hashChainValid` is each page's own unsigned word on
+ * its rows, beside the verdict and no part of it.
+ *
+ * @example Verify a whole walk under a pinned key
+ * ```ts
+ * import { verifyBulkExport } from '@agledger/sdk/verify';
+ *
+ * const pages = [];
+ * for await (const page of client.compliance.exportAuditVaultPages()) pages.push(page);
+ * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+ * if (result.verdict === null) console.log('The walk holds no entries: nothing was verified.');
+ * else if (!result.walk.complete) console.warn('Not a whole walk:', result.walk.incomplete.join(' '));
+ * for (const c of result.chains.filter((c) => c.result.verdict !== 'trusted')) {
+ *   console.warn(c.chainKey, c.extent, c.result.verdict, c.sliceReason ?? c.result.brokenAt?.code);
+ * }
+ * ```
+ */
+export function verifyBulkExport(
+  pages: ExportWalkInput<AuditVaultExportPage>,
+  options: VerifyBulkExportOptions = {},
+): VerifyBulkExportResult {
+  return coreVerifyBulkExport(pages as ExportWalkInput<BulkExportPage>, options);
+}
+
+/**
+ * Verify a walk of one org's schema-registry chain
+ * (`GET /v1/audit-vault/schema-chain/export`) offline: the pages
+ * `compliance.exportSchemaChainPages()` yields, JSON or NDJSON text, read as
+ * {@link verifyBulkExport} reads a walk. The chain is also held to the org id
+ * its entries sign (`result.orgId`, `orgIdSource: 'signed'`) and to the
+ * checkpoint key derived from it (`result.checkpointKey`, the same as
+ * `schemaCheckpointKey(orgId)`); entries that sign different org ids fail.
+ * `options.expectedEntryCount` holds the chain to a length taken out of band.
+ * Without `options.exportDate`, the latest
+ * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state dates the
+ * read. `result.serverStatement` is what the first page stated about the
+ * whole chain, unsigned and no part of the verdict.
+ *
+ * @example
+ * ```ts
+ * import { verifySchemaChainExport } from '@agledger/sdk/verify';
+ *
+ * const pages = [];
+ * for await (const page of client.compliance.exportSchemaChainPages({ orgId })) pages.push(page);
+ * const result = verifySchemaChainExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
+ * console.log(result.verdict, result.orgId, result.walk.complete);
+ * ```
+ */
+export function verifySchemaChainExport(
+  pages: ExportWalkInput<SchemaChainExport>,
+  options: VerifySchemaChainExportOptions = {},
+): VerifySchemaChainExportResult {
+  return coreVerifySchemaChainExport(pages as unknown as ExportWalkInput<SchemaChainExportPage>, options);
+}
 
 /**
  * Verify a record audit export offline.
@@ -191,12 +354,38 @@ export type {
  * malformed anchor or distrusted key, throws `TypeError`. A page of
  * `GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export`
  * (`data` beside `chainMetadata`) is not a record's audit export: it throws
- * `TypeError` naming the export it is, and no verdict is reached. To ask
- * first, `auditVaultExportKind(document)` returns `'bulk'`, `'schema-chain'`
- * or `null`, and `NOT_A_RECORD_EXPORT[kind]` is the sentence the throw carries. `result.keyProvenance`
+ * `TypeError` naming the export it is, and no verdict is reached; verify the
+ * walk's pages with {@link verifyBulkExport} or {@link verifySchemaChainExport}.
+ * To ask first, `auditVaultExportKind(document)` returns `'bulk'`,
+ * `'schema-chain'` or `null`, and `NOT_A_RECORD_EXPORT[kind]` is the sentence
+ * the throw carries. `result.keyProvenance`
  * counts signatures checked against `supplied` vs export-`embedded` keys: where
  * a key came from, not whether it is trusted. `requireSuppliedKeys` refuses
  * embedded keys.
+ *
+ * The export's checkpoint coverage fields (`checkpointEvidence`) are held to
+ * its entries and checkpoint (`CHECKPOINT_COVERAGE_MISMATCH`;
+ * `result.checkpointCoverage`), and each acknowledgement of lost history it
+ * carries is verified from its own envelope (`REWIND_ACKNOWLEDGEMENT_INVALID`;
+ * `result.acknowledgedRewinds`). `options.anchorDocuments` holds the chain to
+ * the Server's anchor bucket: each `{ source, document, objectKey? }` (the
+ * bucket key from the object's path, `anchorObjectKeyOfPath(path)`) whose
+ * checkpoint verifies under the export's keys, signed at or before the
+ * export's `anchorsJudgedThroughIat`, is compared with the chain. A document
+ * above the last entry fails `ANCHOR_CHAIN_CUT`, one whose tip is not the entry
+ * at its position `ANCHOR_CHAIN_REWRITTEN`, two at one position over different
+ * tips `ANCHOR_FORK`, unless a verified acknowledgement accounts for it; every
+ * other document is listed as not comparable with its reason.
+ * `result.anchors` gives each verdict and the counts, and
+ * `result.optionalChecks.anchors` is `'applied'`. `options.complianceRecords`
+ * (what `compliance.getRecord()` or `compliance.listRecords()` returns, or an
+ * array) holds each compliance record's body to the entry that names it: its
+ * attestation must hash (SHA-256 over RFC 8785) to the signed `contentHash`
+ * (`CONTENT_HASH_MISMATCH`), its fields must be the signed ones
+ * (`CONTENT_FIELD_DRIFT`), and one of this record no entry names fails
+ * `CONTENT_ROW_UNSIGNED`; a malformed binding is `CONTENT_BINDING_MALFORMED`.
+ * `result.attestations` lists each content-bound entry, with the Server's own
+ * unsigned `contentBinding` answer beside it, outside the verdict.
  *
  * @example Verify against a key you pinned
  * ```ts
@@ -211,6 +400,21 @@ export type {
  * } else if (result.verdict === 'unanchored') {
  *   console.warn(result.keyTrust.detail);
  * }
+ * ```
+ *
+ * @example Hold the export to the anchor bucket and a compliance record's body
+ * ```ts
+ * import { readFileSync } from 'node:fs';
+ * import { anchorObjectKeyOfPath, verifyExport } from '@agledger/sdk/verify';
+ *
+ * const path = 'vault-anchors/default/<recordId>/2.json'; // copied from the bucket
+ * const record = await client.compliance.getRecord(recordId, complianceRecordId);
+ * const result = verifyExport(exp, {
+ *   trustAnchors: [pin],
+ *   anchorDocuments: [{ source: path, document: JSON.parse(readFileSync(path, 'utf8')), objectKey: anchorObjectKeyOfPath(path) }],
+ *   complianceRecords: [record],
+ * });
+ * console.log(result.anchors.counts, result.attestations.entries.map((e) => e.body));
  * ```
  *
  * Entries written under an OIDC cert carry the agent's own signature over the
@@ -233,5 +437,7 @@ export function verifyExport(
   exportData: RecordAuditExport,
   options: VerifyExportOptions = {},
 ): VerifyExportResult {
-  return verifyAuditExport(exportData, options);
+  // A ComplianceRecord is a ComplianceRecordInput without the index signature
+  // an interface does not carry; verify-core reads the same fields.
+  return verifyAuditExport(exportData, options as CoreVerifyExportOptions);
 }
