@@ -167,6 +167,15 @@ describe('oidcCertCredential', () => {
     expect(verify(null, Buffer.from(`agledger.agent.sig.v1\n${hex}`, 'utf8'), key, signature)).toBe(true);
   });
 
+  it('a Server that refuses the key algorithm is named with the algorithms it binds', async () => {
+    const fetch = vi.fn(async () => json(400, { error: 'VALIDATION_ERROR', message: 'This Server verifies ES384 agent keys.', allowedValues: ['ES384'] }));
+    const c = client(fetch as never, oidcCertCredential({ getOidcToken: tokenSource(), keyAlgorithm: 'ML-DSA-65' }));
+    const error = await c.auth.getMe().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(OidcExchangeError);
+    expect((error as OidcExchangeError).allowedValues).toEqual(['ES384']);
+    expect((error as OidcExchangeError).message).toContain("This Server binds ES384 agent keys and this credential holds an ML-DSA-65 key: create the credential with keyAlgorithm: 'ES384'.");
+  });
+
   it('refuses a key algorithm no cert binds', () => {
     expect(() => oidcCertCredential({ getOidcToken: tokenSource(), keyAlgorithm: 'Ed25519' as never })).toThrow(ConfigurationError);
   });

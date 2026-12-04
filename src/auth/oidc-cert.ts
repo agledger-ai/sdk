@@ -199,7 +199,14 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
         error.message = `${error.message}. ${REUSED_TOKEN_HINT}`;
         throw error;
       }
-      throw new OidcExchangeError(response.status, errorBody);
+      const error = new OidcExchangeError(response.status, errorBody);
+      // The Server lists the key algorithms it binds when it refuses one. The
+      // token is not consumed by that refusal, so a new credential can send it again.
+      const binds = Array.isArray(errorBody.allowedValues) ? errorBody.allowedValues.filter((v): v is string => typeof v === 'string') : [];
+      if (response.status === 400 && binds.length > 0 && !binds.includes(keyAlgorithm)) {
+        error.message = `${error.message}. This Server binds ${binds.join(', ')} agent keys and this credential holds an ${keyAlgorithm} key: create the credential with keyAlgorithm: '${binds.includes('ES384') ? 'ES384' : binds[0]}'.`;
+      }
+      throw error;
     }
 
     const result = parsed as Partial<IssueEphemeralCertResult> | undefined;
