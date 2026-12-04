@@ -185,6 +185,7 @@ describe('vault key trust and anchors', () => {
     expectTypeOf<VaultSigningKeyRetirement['alreadyRetired']>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<VaultSigningKeyRetirement['unanchoredKeyIds']>().toEqualTypeOf<string[] | undefined>();
     expectTypeOf<VaultSigningKeyRetirement['closureDigest']>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<VaultSigningKeyRetirement['historyUnsealedUnder']>().toEqualTypeOf<string | null | undefined>();
     expectTypeOf<VaultSigningKeyRetirement['retiredSpkiSha256']>().toEqualTypeOf<string | undefined>();
   });
 

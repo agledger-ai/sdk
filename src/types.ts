@@ -6257,6 +6257,13 @@ export interface VaultSigningKeyRetirement {
    * chain's inclusion proof.
    */
   historySeal?: { id: string; treeSize: number; rootHash: string } | null;
+  /**
+   * The algorithm this process signs with, when that is why the retired key
+   * has no history seal: neither it nor the retired key is ML-DSA (ES384 on a
+   * FIPS-mode host), and a seal is an ML-DSA signature. Null when this process
+   * signs with ML-DSA or the retired key is an ML-DSA key.
+   */
+  historyUnsealedUnder?: string | null;
   /** Every key still able to sign. Retiring the only active key is refused. */
   activeKeys: VaultActiveSigningKey[];
   nextSteps?: NextStep[];
