@@ -2,8 +2,10 @@ import { describe, it, expect, expectTypeOf } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, hash, sign, type KeyObject } from 'node:crypto';
 import { encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
+import * as core from '@agledger/verify-core';
 import { NOT_A_RECORD_EXPORT } from '@agledger/verify-core';
-import { verifyExport, type AgentKeyEntry, type FederationKeyHistoryDocument, type VerifyExportOptions } from '../verify/verify-export.js';
+import * as subpath from '../verify/verify-export.js';
+import { auditVaultExportKind, pinPredatesDetail, verifyExport, type AgentKeyEntry, type FederationKeyHistoryDocument, type VerifyExportOptions } from '../verify/verify-export.js';
 import type { RecordAuditExport, AuditExportEntry, FederationKeyHistory } from '../types.js';
 
 /**
@@ -531,5 +533,50 @@ describe('verifyExport: a page of a cross-record export', () => {
     expect(result).toBeUndefined();
     expect(thrown).toBeInstanceOf(TypeError);
     expect((thrown as TypeError).message).toBe(NOT_A_RECORD_EXPORT[kind]);
+  });
+
+  it.each(['bulk', 'schema-chain'] as const)('auditVaultExportKind names a %s page without a throw, and NOT_A_RECORD_EXPORT holds its sentence', (kind) => {
+    expect(auditVaultExportKind(pages[kind])).toBe(kind);
+    expect(subpath.NOT_A_RECORD_EXPORT[kind]).toBe(NOT_A_RECORD_EXPORT[kind]);
+    expect(auditVaultExportKind(makeExport(makeKeypair()))).toBeNull();
+  });
+});
+
+describe('@agledger/sdk/verify: its runtime surface', () => {
+  it('is verifyExport and the three values verify-core gives for reading a document and a result', () => {
+    expect(Object.keys(subpath).toSorted()).toEqual(['NOT_A_RECORD_EXPORT', 'auditVaultExportKind', 'pinPredatesDetail', 'verifyExport']);
+    expect(subpath.auditVaultExportKind).toBe(core.auditVaultExportKind);
+    expect(subpath.NOT_A_RECORD_EXPORT).toBe(core.NOT_A_RECORD_EXPORT);
+    expect(subpath.pinPredatesDetail).toBe(core.pinPredatesDetail);
+  });
+});
+
+describe('verifyExport: a pin held since before the Server moved to ML-DSA', () => {
+  // See fixtures/stale-pin/README.md: entries under an Ed25519 key that handed
+  // over to an ML-DSA key, which retired it with a history seal.
+  const exp = (): RecordAuditExport =>
+    JSON.parse(readFileSync(new URL('./fixtures/stale-pin/export.json', import.meta.url), 'utf8')) as RecordAuditExport;
+  const OLD_PIN = 'sha256:394997957ddc73c9033bfce621529ae39497ee1759abc7a9ecf72557d9ed8226';
+  const NEW_PIN = 'sha256:4b108c8c25b73d7dcb0c1ac03210f74c61add45be1398ee6323dec1f5b025727';
+
+  it('reads unanchored, not failed, and names the key to confirm in keyTrust.successorPins', () => {
+    const result = verifyExport(exp(), { trustAnchors: [OLD_PIN] });
+    expect(result.verdict).toBe('unanchored');
+    expect(result.valid).toBe(false);
+    expect(result.keyTrust.successorPins).toEqual([NEW_PIN]);
+    expectTypeOf(result.keyTrust.successorPins).toEqualTypeOf<string[]>();
+    expect(pinPredatesDetail(result.keyTrust.successorPins)).toContain('not evidence of tampering');
+  });
+
+  it('with the current pin beside it the export is trusted', () => {
+    expect(verifyExport(exp(), { trustAnchors: [OLD_PIN, NEW_PIN] }).verdict).toBe('trusted');
+  });
+
+  it('an altered entry under the old pin is still failed', () => {
+    const altered = exp();
+    altered.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
+    const result = verifyExport(altered, { trustAnchors: [OLD_PIN] });
+    expect(result.keyTrust.successorPins).toEqual([NEW_PIN]);
+    expect(result.verdict).toBe('failed');
   });
 });

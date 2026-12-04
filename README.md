@@ -576,7 +576,17 @@ statements the export carries from it:
   seal covers leaves its entries valid but unsealed, the verdict
   `'unanchored'`, and `historySeal.unsealedKeys` says what seals it: retire the
   key on the Server and export again. Pin the newest ML-DSA vault key: from it
-  the walk reaches every key before it.
+  the walk reaches every key before it;
+- a pin taken while the Server signed with Ed25519, ES256 or ES384 does not
+  reach the ML-DSA key it handed over to, so that key, what it signed and the
+  retirement it signed for the old key fail from the old pin alone. When the
+  export verifies with the handed-over key pinned as well, nothing else is
+  wrong, and the result says so: `verdict` is `'unanchored'`, `valid` stays
+  false, `keyTrust.successorPins` lists the keys, and
+  `pinPredatesDetail(result.keyTrust.successorPins)` (exported from
+  `@agledger/sdk/verify`) is the sentence to show. The keys named come from the
+  export, so confirm the Server's current pin with its operator before using
+  it. Anything else wrong beside the old pin is still `'failed'`.
 
 Without `trustAnchors`, `result.keyTrust.status` is `'no_anchor'` and
 `result.optionalChecks.key_anchoring` is `'skipped_no_input'`. `valid` can
@@ -615,7 +625,10 @@ refuses the export's embedded keys, and `{ requireKeyId: 'key-id' }` rejects an
 export signed by an unexpected key. A malformed anchor, distrusted key or key
 list throws `TypeError`, and so does a page of `GET /v1/audit-vault/export` or
 `GET /v1/audit-vault/schema-chain/export`, which is not one record's audit
-export: its message names the export and no verdict is reached.
+export: its message names the export and no verdict is reached. To ask before
+verifying, `auditVaultExportKind(document)` (also from `@agledger/sdk/verify`)
+returns `'bulk'`, `'schema-chain'` or `null`, and `NOT_A_RECORD_EXPORT[kind]`
+is the sentence the throw carries.
 
 Entries written under an OIDC cert also carry the agent's own signature over
 the request body. Pass the cert's public key as `agentKeys` to re-check it

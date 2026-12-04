@@ -7,7 +7,12 @@
  * MCP server, and `@agledger/verify`
  * also build on. This module maps the SDK's `RecordAuditExport` response type
  * onto the core's structural input and re-exports the option and result types
- * so `@agledger/sdk/verify` keeps a stable surface.
+ * so `@agledger/sdk/verify` keeps a stable surface. Beside `verifyExport` it
+ * re-exports the three values a caller needs to read a document and a result
+ * without catching an exception: `auditVaultExportKind` and
+ * `NOT_A_RECORD_EXPORT` say what a document that is not a record's audit
+ * export is, and `pinPredatesDetail` words the result of a pin from before
+ * the Server moved to ML-DSA.
  *
  * Format version 2.0: each entry carries a canonical COSE_Sign1 (RFC 9052 §4.4,
  * tag 18) envelope over an in-toto v1 Statement payload. The chain links via
@@ -15,6 +20,8 @@
  * itself.
  */
 import { verifyAuditExport } from '@agledger/verify-core';
+
+export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail } from '@agledger/verify-core';
 import type { VerifyExportOptions, VerifyExportResult } from '@agledger/verify-core';
 import type { RecordAuditExport } from '../types.js';
 
@@ -97,6 +104,17 @@ export type {
  * `historySeal.unsealedKeys` names each with what seals it (retire the key on
  * the Server and export again), and the verdict is `'unanchored'`.
  *
+ * A pin taken while the Server signed with Ed25519, ES256 or ES384 does not
+ * reach the ML-DSA key it handed over to: that key, what it signed and the
+ * retirement it signed for the old key fail from the old pin alone. When the
+ * same export verifies with the handed-over keys pinned as well, nothing else
+ * is wrong, and the result says so: `verdict` is `'unanchored'`, `valid`
+ * stays false, `keyTrust.successorPins` lists the keys, and
+ * `pinPredatesDetail(result.keyTrust.successorPins)` is the sentence to show.
+ * The keys named come from the export, so confirm the Server's current pin
+ * with its operator before using it. Anything else wrong beside the old pin
+ * is still `'failed'`.
+ *
  * The chain's length is held to the two counts the export states: fewer
  * entries than `exportMetadata.expectedEntries` (the record's latest
  * checkpoint position) fails `CHECKPOINT_ROW_MISSING`, and fewer than
@@ -115,7 +133,10 @@ export type {
  * more trusted. `result.verdict` says it in one word: `'trusted'` only when
  * `valid` is true, `keyTrust.status === 'walked'` and no entry is unsealed
  * (`historySeal.unsealed === 0`), `'unanchored'` for any other valid result,
- * and `'failed'` otherwise. Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
+ * and `'failed'` otherwise, except for two pinned runs that fail only on the
+ * pin, which are `'unanchored'` with `valid` false: one whose pin reaches none
+ * of the export's keys while the export verifies without it (another Server's
+ * pin), and one whose pin predates the move to ML-DSA (above). Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
  * Server's key; `keyTrust.anchoredFromPinned` says whether it matches one of
  * your anchors, and it never counts as an anchor itself.
  *
@@ -143,7 +164,9 @@ export type {
  * malformed anchor or distrusted key, throws `TypeError`. A page of
  * `GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export`
  * (`data` beside `chainMetadata`) is not a record's audit export: it throws
- * `TypeError` naming the export it is, and no verdict is reached. `result.keyProvenance`
+ * `TypeError` naming the export it is, and no verdict is reached. To ask
+ * first, `auditVaultExportKind(document)` returns `'bulk'`, `'schema-chain'`
+ * or `null`, and `NOT_A_RECORD_EXPORT[kind]` is the sentence the throw carries. `result.keyProvenance`
  * counts signatures checked against `supplied` vs export-`embedded` keys: where
  * a key came from, not whether it is trusted. `requireSuppliedKeys` refuses
  * embedded keys.
