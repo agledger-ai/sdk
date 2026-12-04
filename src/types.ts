@@ -1515,8 +1515,13 @@ export interface RecordIntegrity {
    * what the chain asserts. False ⇒ read the audit-export as the source of truth.
    */
   verified: boolean;
-  /** Strength of the chain verification: whether every entry was signed or only hash-linked. */
-  integrityLevel: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
+  /**
+   * Strength of the chain verification: whether every entry was signed or only
+   * hash-linked. `unverifiable_here` means the Server's host could not compute
+   * an entry's signature algorithm and nothing else is wrong; it is not a
+   * tamper signal.
+   */
+  integrityLevel: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'unverifiable_here' | 'invalid';
   /**
    * Failure class when `verified` is false; null when verified. `record_projection_drift`
    * = the served row diverges from the verified chain (see {@link driftFields}).
@@ -3647,10 +3652,15 @@ export interface RecordAuditExport {
    * unsigned entries were written before the install registered its first
    * signing key (an unsigned entry after that, or after a signed entry in the
    * chain, is the `signature_missing` break instead). `hash_chain_and_signatures` = chain valid AND every entry
-   * signed. `invalid` = chainIntegrity is false. Auditors should NOT conclude
+   * signed. `unverifiable_here` = chainIntegrity is false with reason
+   * `unsupported_algorithm`: an entry is signed under an algorithm the
+   * Server's host cannot compute (Ed25519 or ML-DSA history on a FIPS host),
+   * nothing else is wrong, and the Server did not check that entry. Not a
+   * tamper signal: verify the export offline on a host that computes the
+   * algorithm. `invalid` = chainIntegrity is false for any other reason. Auditors should NOT conclude
    * "signature-verified" from chainIntegrity alone; read this.
    */
-  integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
+  integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'unverifiable_here' | 'invalid';
   /** `2.0`: the COSE_Sign1 export format. */
   exportFormatVersion?: string;
   /** `RFC8949-CDE`: deterministic CBOR per RFC 8949 §4.2.1. */
@@ -3671,7 +3681,7 @@ export interface RecordAuditExport {
     chainIntegrityReason?: AuditChainIntegrityReason;
     chainIntegrityDetail?: AuditChainIntegrityDetail | null;
     signatureCoverage?: AuditSignatureCoverage;
-    integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'invalid';
+    integrityLevel?: 'hash_chain_only' | 'hash_chain_partial_signatures' | 'hash_chain_and_signatures' | 'unverifiable_here' | 'invalid';
     /**
      * The schema reference the Record's creation entry signs, read from that
      * entry's envelope, never from the Record row. Null when the creation entry
