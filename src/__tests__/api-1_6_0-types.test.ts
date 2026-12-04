@@ -77,6 +77,13 @@ describe('v1.6.0: org-reads', () => {
   });
 });
 
+describe('org-reads sweep block reports uncovered leaves', () => {
+  it('types both fields as absent on a Server that predates them', () => {
+    expectTypeOf<OrgReadsCheckpointingSchedule['uncoveredLeaves']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<OrgReadsCheckpointingSchedule['oldestUncoveredAt']>().toEqualTypeOf<string | null | undefined>();
+  });
+});
+
 describe('v1.6.0: ops summary reports the org-reads sweep', () => {
   it('is a third shape, not either checkpointing schedule', () => {
     type Sweep = OpsSummary['vault']['orgReadsCheckpoints'];

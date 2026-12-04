@@ -3916,6 +3916,18 @@ export interface OrgReadsCheckpointingSchedule {
   nextRunAt: string | null;
   /** Newest checkpoint in the caller's org; null until the first sweep lands one. */
   lastCheckpointAt: string | null;
+  /**
+   * Leaves in the caller's org appended after the newest checkpoint. The next
+   * sweep covers them. Absent on a Server that predates the field.
+   */
+  uncoveredLeaves?: number;
+  /**
+   * When the first leaf no checkpoint covers was written; null when
+   * `uncoveredLeaves` is 0. A sweep covers every leaf written before it runs,
+   * so an instant more than two intervals old means sweeps are not completing.
+   * Absent on a Server that predates the field.
+   */
+  oldestUncoveredAt?: string | null;
   /** `worker` when the Server read the live schedule, `config` when it fell back to its configured default. */
   source: OrgReadsCheckpointingSource;
 }
