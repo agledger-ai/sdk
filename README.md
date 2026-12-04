@@ -613,7 +613,9 @@ signatures checked against `supplied` vs export-`embedded` keys, which says
 where a key came from, not whether it is trusted. `{ requireSuppliedKeys: true }`
 refuses the export's embedded keys, and `{ requireKeyId: 'key-id' }` rejects an
 export signed by an unexpected key. A malformed anchor, distrusted key or key
-list throws `TypeError`.
+list throws `TypeError`, and so does a page of `GET /v1/audit-vault/export` or
+`GET /v1/audit-vault/schema-chain/export`, which is not one record's audit
+export: its message names the export and no verdict is reached.
 
 Entries written under an OIDC cert also carry the agent's own signature over
 the request body. Pass the cert's public key as `agentKeys` to re-check it
@@ -636,6 +638,10 @@ const exported = await client.records.getAuditExport(written.id);
 const checked = verifyExport(exported, { agentKeys: [credential.publicKeyJwk] });
 console.log(checked.agentSignatures); // { present: 1, verified: 1 }
 ```
+
+Each `agentKeys` entry is the bare JWK or an entry wrapping it as
+`{ publicKeyJwk: {...} }` beside its `certId`, as an agent records the key it
+sent; only the JWK is read.
 
 A sealed signature that does not verify breaks the chain with
 `CHAIN_AGENT_SIGNATURE_INVALID`. Neither the export nor the Server hands out

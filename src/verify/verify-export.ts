@@ -25,6 +25,7 @@ export type {
   SuppliedKeyEntry,
   FailureCode,
   AgentPublicKeyJwk,
+  AgentKeyEntry,
   FederationKeyEntry,
   FederationKeyHistoryDocument,
   DistrustedKey,
@@ -139,7 +140,10 @@ export type {
  * `options.publicKeys` accepts the result of `client.verificationKeys.list()`
  * or its `.data` array (whose `statements` are walked with the export's), or
  * a compact `Record<keyId, b64SPKI>` map. The wrong shape, or a
- * malformed anchor or distrusted key, throws `TypeError`. `result.keyProvenance`
+ * malformed anchor or distrusted key, throws `TypeError`. A page of
+ * `GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export`
+ * (`data` beside `chainMetadata`) is not a record's audit export: it throws
+ * `TypeError` naming the export it is, and no verdict is reached. `result.keyProvenance`
  * counts signatures checked against `supplied` vs export-`embedded` keys: where
  * a key came from, not whether it is trusted. `requireSuppliedKeys` refuses
  * embedded keys.
@@ -158,8 +162,9 @@ export type {
  * ```
  *
  * Entries written under an OIDC cert carry the agent's own signature over the
- * request body. Pass the cert's public key as `agentKeys` to re-check those
- * too; `result.agentSignatures` counts how many were present and verified, and
+ * request body. Pass the cert's public key as `agentKeys` (the bare JWK, or
+ * an entry wrapping it as `{ publicKeyJwk }` beside its `certId`) to re-check
+ * those too; `result.agentSignatures` counts how many were present and verified, and
  * one that does not verify breaks the chain with `CHAIN_AGENT_SIGNATURE_INVALID`.
  * Neither the export nor the Server hands out cert keys, so without `agentKeys`
  * the check reports `skipped_no_input`.

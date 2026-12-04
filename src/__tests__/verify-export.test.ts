@@ -2,7 +2,8 @@ import { describe, it, expect, expectTypeOf } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, hash, sign, type KeyObject } from 'node:crypto';
 import { encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
-import { verifyExport, type FederationKeyHistoryDocument } from '../verify/verify-export.js';
+import { NOT_A_RECORD_EXPORT } from '@agledger/verify-core';
+import { verifyExport, type AgentKeyEntry, type FederationKeyHistoryDocument, type VerifyExportOptions } from '../verify/verify-export.js';
 import type { RecordAuditExport, AuditExportEntry, FederationKeyHistory } from '../types.js';
 
 /**
@@ -358,6 +359,15 @@ describe('verifyExport: agent signatures sealed under an OIDC cert', () => {
     expect(result.optionalChecks.agent_signature).toBe('skipped_no_input');
   });
 
+  it('takes the key wrapped as an agent records it, { certId, publicKeyJwk }', () => {
+    const wrapped: AgentKeyEntry = { certId: 'cert-1', publicKeyJwk: agentKey };
+    expectTypeOf(wrapped).toExtend<NonNullable<VerifyExportOptions['agentKeys']>[number]>();
+    const result = verifyExport(exported, { agentKeys: [wrapped] });
+    expect(result.valid).toBe(true);
+    expect(result.agentSignatures).toEqual({ present: 6, verified: 6 });
+    expect(result.optionalChecks.agent_signature).toBe('applied');
+  });
+
   it('checks nothing against a key the entry does not name', () => {
     const { publicKey } = generateKeyPairSync('ed25519');
     const other = publicKey.export({ format: 'jwk' }) as { kty: 'OKP'; crv: 'Ed25519'; x: string };
@@ -491,5 +501,35 @@ describe('verifyExport: the history seal', () => {
     expect(result.historySeal.unsealed).toBe(3);
     expect(result.historySeal.unsealedKeys).toHaveLength(1);
     expect(result.historySeal.unsealedKeys[0]!.detail).toContain('Retire it on the Server');
+  });
+});
+
+describe('verifyExport: a page of a cross-record export', () => {
+  // The page shapes of GET /v1/audit-vault/export and GET /v1/audit-vault/schema-chain/export.
+  const entry = { position: 1, entryType: 'RECORD_CREATED', payload: {}, payloadHash: 'a'.repeat(64), previousHash: null };
+  const exportMetadata = { orgId: 'org-1', exportedAt: '2026-12-01T00:00:00.000Z', totalEntries: 1, exportFormatVersion: '1.0' };
+  const verificationGuide = { algorithm: 'SHA-256' };
+  const pages = {
+    bulk: { data: [entry], exportMetadata, chainMetadata: { firstPosition: 1, lastPosition: 1, hashChainValid: true }, verificationGuide, hasMore: false },
+    'schema-chain': {
+      data: [entry],
+      exportMetadata,
+      chainMetadata: { chain: 'schema-registry', orgId: 'org-1', checkpointKey: 'schema-registry:org-1', firstPosition: 1, lastPosition: 1, totalEntries: 1 },
+      verificationGuide,
+      hasMore: false,
+    },
+  } as const;
+
+  it.each(['bulk', 'schema-chain'] as const)('throws TypeError naming a %s page, with no verdict', (kind) => {
+    let thrown: unknown;
+    let result: unknown;
+    try {
+      result = verifyExport(pages[kind] as unknown as RecordAuditExport);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(result).toBeUndefined();
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect((thrown as TypeError).message).toBe(NOT_A_RECORD_EXPORT[kind]);
   });
 });

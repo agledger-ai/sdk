@@ -1403,7 +1403,7 @@ export interface RecordRow {
   coSignRequired?: boolean | null;
   /** Co-signature state, or null when co-sign is not configured. */
   coSignStatus?: CoSignStatus | null;
-  /** The counterparty Server's counter-signature from the most recent successful co-sign (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), verifiable offline against the peer's published vault keys. Null when co-sign is not configured or not yet completed. */
+  /** The counterparty Server's counter-signature from the most recent successful co-sign (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), verifiable offline against the counterparty's federation key. Null when co-sign is not configured or not yet completed. */
   counterSignature?: string | null;
   /** Settlement Signal projected onto the Record (SETTLE/HOLD/RELEASE), or null until a terminal verdict produces one. */
   settlementSignal?: SettlementSignalSummary | null;
@@ -1734,8 +1734,8 @@ export interface CoSignPeerLeg {
    */
   status: 'not_required' | 'pending' | 'succeeded' | 'failed';
   /**
-   * That peer's own counter-signature, verifiable offline against its published
-   * vault keys. Null unless its `status` is `succeeded`.
+   * That peer's own counter-signature, verifiable offline against its
+   * federation key. Null unless its `status` is `succeeded`.
    */
   counterSignature: string | null;
   /** Delivery attempts this dispatch of the leg has made. */
@@ -5868,7 +5868,7 @@ export interface DisputeProtocolResult {
   applied: boolean;
   /** Why the receiver did not apply it, when `applied` is false. */
   reason?: 'peer_unbound' | 'org_deactivated' | 'same_state' | (string & {});
-  /** The receiver's signature over the acknowledgement: 128 lowercase hex characters, or an empty string when that Server holds no federation key. */
+  /** The receiver's signature over the acknowledgement under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), or an empty string when that Server holds no federation key. */
   serverSignature: string;
   serverTimestamp: string;
   /** The schema the receiver resolved the message against. */
