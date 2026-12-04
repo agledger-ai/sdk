@@ -504,13 +504,31 @@ if (result.verdict === 'failed' && result.brokenAt) {
     `Broken at position ${result.brokenAt.position}: ${result.brokenAt.code}`,
   );
 }
-console.log(result.verdict); // 'trusted'; 'unanchored' without trustAnchors; 'failed' on a break
+console.log(result.verdict); // 'trusted'; 'unanchored' without trustAnchors; 'unverifiable' or 'failed' (below)
 console.log(result.keyTrust.status); // 'walked'; 'no_anchor' or 'no_anchored_signature' when unanchored
 ```
 
-Read `result.verdict` (`'trusted'`, `'unanchored'` or `'failed'`) rather than
-`result.valid` alone: a valid result with no `trustAnchors` is `'unanchored'`,
-which is not a trusted verdict.
+Read `result.verdict` (`'trusted'`, `'unanchored'`, `'unverifiable'` or
+`'failed'`) rather than `result.valid` alone: a valid result with no
+`trustAnchors` is `'unanchored'`, which is not a trusted verdict.
+
+`'unverifiable'` means every failure is a signature this host or this build
+could not compute (`CHAIN_UNSUPPORTED_ALGORITHM`): an Ed25519 signature on a
+host whose OpenSSL FIPS provider is active, an ML-DSA one on a Node.js build
+without ML-DSA, or an algorithm this build does not implement. Nothing was
+found wrong and nothing was verified; `valid` is false and every failure is
+still listed. `unverifiableDetail(result.uncomputable)` (exported from
+`@agledger/sdk/verify`) is the sentence to show, and the remedy is to verify
+the same export on a host whose runtime computes the algorithm. Anything else
+failing beside them makes the verdict `'failed'`.
+
+```ts
+import { unverifiableDetail } from '@agledger/sdk/verify';
+
+if (result.verdict === 'unverifiable') {
+  console.warn(unverifiableDetail(result.uncomputable));
+}
+```
 
 Decodes canonical COSE_Sign1 envelopes (RFC 9052, tag 18), walks the hash
 chain, and verifies the signature over each `Sig_structure` under the algorithm

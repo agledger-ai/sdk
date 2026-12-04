@@ -8,11 +8,12 @@
  * also build on. This module maps the SDK's `RecordAuditExport` response type
  * onto the core's structural input and re-exports the option and result types
  * so `@agledger/sdk/verify` keeps a stable surface. Beside `verifyExport` it
- * re-exports the three values a caller needs to read a document and a result
+ * re-exports the four values a caller needs to read a document and a result
  * without catching an exception: `auditVaultExportKind` and
  * `NOT_A_RECORD_EXPORT` say what a document that is not a record's audit
- * export is, and `pinPredatesDetail` words the result of a pin from before
- * the Server moved to ML-DSA.
+ * export is, `pinPredatesDetail` words the result of a pin from before the
+ * Server moved to ML-DSA, and `unverifiableDetail` words an `'unverifiable'`
+ * result.
  *
  * Format version 2.0: each entry carries a canonical COSE_Sign1 (RFC 9052 §4.4,
  * tag 18) envelope over an in-toto v1 Statement payload. The chain links via
@@ -21,7 +22,7 @@
  */
 import { verifyAuditExport } from '@agledger/verify-core';
 
-export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail } from '@agledger/verify-core';
+export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail, unverifiableDetail } from '@agledger/verify-core';
 import type { VerifyExportOptions, VerifyExportResult } from '@agledger/verify-core';
 import type { RecordAuditExport } from '../types.js';
 
@@ -47,6 +48,8 @@ export type {
   CheckApplicability,
   CheckpointEvidenceReport,
   ReceiptCounts,
+  Uncomputable,
+  UncomputableAlgorithm,
 } from '@agledger/verify-core';
 
 /**
@@ -136,7 +139,17 @@ export type {
  * and `'failed'` otherwise, except for two pinned runs that fail only on the
  * pin, which are `'unanchored'` with `valid` false: one whose pin reaches none
  * of the export's keys while the export verifies without it (another Server's
- * pin), and one whose pin predates the move to ML-DSA (above). Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
+ * pin), and one whose pin predates the move to ML-DSA (above). A result whose
+ * every failure is a signature this host or this build could not compute
+ * (`CHAIN_UNSUPPORTED_ALGORITHM`: Ed25519 on a host whose OpenSSL FIPS provider
+ * is active, ML-DSA on a Node.js build without it, or an algorithm this build
+ * does not implement) is `'unverifiable'`, with `valid` false and every failure
+ * still listed: nothing was found wrong and nothing was verified.
+ * `result.uncomputable` counts those signature checks and names the algorithms
+ * behind them, and `unverifiableDetail(result.uncomputable)` is the sentence
+ * to show; re-run on a host whose runtime computes the algorithm. Anything
+ * else failing beside them is `'failed'`, and this reading comes before the
+ * two pinned `'unanchored'` ones. Read `verdict`, not `valid` alone. `exportMetadata.anchoredFrom` is the export's own claim of the
  * Server's key; `keyTrust.anchoredFromPinned` says whether it matches one of
  * your anchors, and it never counts as an anchor itself.
  *
@@ -173,12 +186,14 @@ export type {
  *
  * @example Verify against a key you pinned
  * ```ts
- * import { verifyExport } from '@agledger/sdk/verify';
+ * import { unverifiableDetail, verifyExport } from '@agledger/sdk/verify';
  *
  * const exp = await client.records.getAuditExport(recordId);
  * const result = verifyExport(exp, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
  * if (result.verdict === 'failed') {
  *   console.error(`Broken at position ${result.brokenAt?.position}: ${result.brokenAt?.code}`);
+ * } else if (result.verdict === 'unverifiable') {
+ *   console.warn(unverifiableDetail(result.uncomputable));
  * } else if (result.verdict === 'unanchored') {
  *   console.warn(result.keyTrust.detail);
  * }

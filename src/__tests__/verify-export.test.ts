@@ -16,15 +16,17 @@ import type { RecordAuditExport, AuditExportEntry, FederationKeyHistory } from '
 interface Keypair {
   publicKeyBase64: string;
   privateKey: KeyObject;
+  /** COSE alg the envelopes carry; -8 (EdDSA) unless the key is ES512 (-36). */
+  coseAlg?: number;
 }
 
-function makeKeypair(): Keypair {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+function makeKeypair(alg: 'Ed25519' | 'ES512' = 'Ed25519'): Keypair {
+  const { publicKey, privateKey } = alg === 'ES512' ? generateKeyPairSync('ec', { namedCurve: 'secp521r1' }) : generateKeyPairSync('ed25519');
   const der = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
-  return { publicKeyBase64: der.toString('base64'), privateKey };
+  return { publicKeyBase64: der.toString('base64'), privateKey, ...(alg === 'ES512' ? { coseAlg: -36 } : {}) };
 }
 
-function buildChainProtectedHeader(position: number, previousHash: string | null): Uint8Array {
+function buildChainProtectedHeader(position: number, previousHash: string | null, coseAlg = -8): Uint8Array {
   // Protected header is a CBOR map: the alg (label 1, EdDSA) plus the -65537
   // chain entry. The alg is load-bearing since the verifier floor: the engine
   // always writes it, and a missing or foreign alg is a tamper-class failure
@@ -33,7 +35,7 @@ function buildChainProtectedHeader(position: number, previousHash: string | null
   chainMap.set(1, position);
   chainMap.set(2, previousHash === null ? null : Buffer.from(previousHash, 'hex'));
   const header = new Map<number, unknown>();
-  header.set(1, -8);
+  header.set(1, coseAlg);
   header.set(-65537, chainMap);
   return cborEncode(header, rfc8949EncodeOptions);
 }
@@ -44,7 +46,7 @@ function buildCoseSign1(
   previousHash: string | null,
   payloadJson: Record<string, unknown>,
 ): Uint8Array {
-  const protectedBstr = buildChainProtectedHeader(position, previousHash);
+  const protectedBstr = buildChainProtectedHeader(position, previousHash, kp.coseAlg);
   const payloadBstr = cborEncode(payloadJson, rfc8949EncodeOptions);
   const sigStructure: unknown[] = [
     'Signature1',
@@ -53,7 +55,9 @@ function buildCoseSign1(
     payloadBstr,
   ];
   const toBeSigned = cborEncode(sigStructure, rfc8949EncodeOptions);
-  const signature = sign(null, toBeSigned, kp.privateKey);
+  const signature = kp.coseAlg === -36
+    ? sign('sha512', toBeSigned, { key: kp.privateKey, dsaEncoding: 'ieee-p1363' })
+    : sign(null, toBeSigned, kp.privateKey);
   // Wrap as tagged COSE_Sign1: #6.18([protected, {}, payload, signature])
   const envelopeArray = [protectedBstr, new Map(), payloadBstr, new Uint8Array(signature)];
   // cborg encodes BigInt as a tag by default: easier to just prepend the tag byte.
@@ -543,11 +547,30 @@ describe('verifyExport: a page of a cross-record export', () => {
 });
 
 describe('@agledger/sdk/verify: its runtime surface', () => {
-  it('is verifyExport and the three values verify-core gives for reading a document and a result', () => {
-    expect(Object.keys(subpath).toSorted()).toEqual(['NOT_A_RECORD_EXPORT', 'auditVaultExportKind', 'pinPredatesDetail', 'verifyExport']);
+  it('is verifyExport and the four values verify-core gives for reading a document and a result', () => {
+    expect(Object.keys(subpath).toSorted()).toEqual(['NOT_A_RECORD_EXPORT', 'auditVaultExportKind', 'pinPredatesDetail', 'unverifiableDetail', 'verifyExport']);
     expect(subpath.auditVaultExportKind).toBe(core.auditVaultExportKind);
     expect(subpath.NOT_A_RECORD_EXPORT).toBe(core.NOT_A_RECORD_EXPORT);
     expect(subpath.pinPredatesDetail).toBe(core.pinPredatesDetail);
+    expect(subpath.unverifiableDetail).toBe(core.unverifiableDetail);
+  });
+});
+
+describe('verifyExport: signatures this build cannot compute', () => {
+  it('passes the unverifiable verdict through, with uncomputable and the sentence for it', () => {
+    const result = verifyExport(makeExport(makeKeypair('ES512')));
+    expect(result.valid).toBe(false);
+    expect(result.verdict).toBe('unverifiable');
+    expect(result.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
+    expect(result.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] });
+    expect(subpath.unverifiableDetail(result.uncomputable)).toMatch(/^3 signature checks under ES512 could not be computed by this verifier build\. /);
+    expectTypeOf(result.verdict).toEqualTypeOf<'trusted' | 'unanchored' | 'unverifiable' | 'failed'>();
+  });
+
+  it('with an entry altered beside them, is failed', () => {
+    const exp = makeExport(makeKeypair('ES512'));
+    exp.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
+    expect(verifyExport(exp).verdict).toBe('failed');
   });
 });
 
