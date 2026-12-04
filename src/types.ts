@@ -1380,7 +1380,7 @@ export interface RecordRow {
   coSignRequired?: boolean | null;
   /** Co-signature state, or null when co-sign is not configured. */
   coSignStatus?: CoSignStatus | null;
-  /** Hex Ed25519 counter-signature from the most recent successful co-sign, verifiable offline against the peer's published vault keys. Null when co-sign is not configured or not yet completed. */
+  /** The counterparty Server's counter-signature from the most recent successful co-sign (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), verifiable offline against the peer's published vault keys. Null when co-sign is not configured or not yet completed. */
   counterSignature?: string | null;
   /** Settlement Signal projected onto the Record (SETTLE/HOLD/RELEASE), or null until a terminal verdict produces one. */
   settlementSignal?: SettlementSignalSummary | null;
@@ -1668,7 +1668,7 @@ export interface SettlementSignalSummary {
   idempotencyKey: string | null;
   /** Co-signature state of the signal, or null. */
   coSignStatus?: CoSignStatus | null;
-  /** Hex Ed25519 counter-signature on the signal, or null. */
+  /** The counterparty Server's counter-signature on the signal (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), or null. */
   counterSignature?: string | null;
   /** ISO 8601 expiry of the signal, or null. */
   validUntil?: string | null;
@@ -5569,7 +5569,7 @@ export interface StateTransitionResult {
   ack: true;
   state: string;
   serverTimestamp: string;
-  /** The receiving Server's Ed25519 signature, 128 lowercase hex characters; an empty string when that Server holds no federation key. */
+  /** The receiving Server's signature under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0); an empty string when that Server holds no federation key. */
   serverSignature: string;
   /** False when the receiving Server acknowledged the transition without applying it; `reason` says why. */
   applied: boolean;
@@ -5597,8 +5597,9 @@ export interface RelaySignalParams {
   /** The principal's verdict, or null when the signal carries none. Required, so send null explicitly. */
   outcome: FederationVerdict | null;
   /**
-   * Bilateral co-sign attachment: the Ed25519 signature, 128 lowercase hex
-   * characters, that the counterparty Server's `POST /federation/v1/co-sign-requests`
+   * Bilateral co-sign attachment: the signature, in the form of the
+   * counterparty's federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0),
+   * that the counterparty Server's `POST /federation/v1/co-sign-requests`
    * returned over the canonical co-sign payload. Any other form is a 400.
    */
   counterSignature?: string;
@@ -5632,7 +5633,7 @@ export interface RelaySignalParams {
 /** Result of a signal relay. */
 export interface SignalRelayResult {
   relayed: true;
-  /** The receiving Server's Ed25519 signature, 128 lowercase hex characters; an empty string when that Server holds no federation key. */
+  /** The receiving Server's signature under its federation key (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0); an empty string when that Server holds no federation key. */
   serverSignature: string;
   serverTimestamp: string;
   /** False when the receiving Server acknowledged the signal without applying it; `reason` says why. */
@@ -7166,7 +7167,7 @@ export interface FederationPeer {
 
 /** One federation signing key in {@link FederationKeyHistory}, with the window its statements sign. */
 export interface FederationKeyHistoryKey {
-  /** Base64 SPKI DER of the Ed25519 key, the form a sealed `senderPublicKey` takes. */
+  /** Base64 SPKI DER of the key (ML-DSA-87, ES384, or Ed25519 before Server 4.0.0), the form a sealed `senderPublicKey` takes. */
   publicKey: string;
   /** Lowercase hex SHA-256 of the SPKI DER. */
   spkiSha256: string;
@@ -7200,9 +7201,9 @@ export interface FederationKeyStatement {
    * `predecessor` `{publicKey, spkiSha256, retiredAt}`.
    */
   payload: string;
-  /** Hex Ed25519 signature under `subject.publicKey`, over `statementDomain + ":" + payload`. */
+  /** Signature under `subject.publicKey` (ML-DSA-87 or ES384 as base64url without padding (ES384 as the P1363 `r||s`), or lowercase hex for an Ed25519 key registered before Server 4.0.0), over `statementDomain + ":" + payload`. */
   subjectSignature: string;
-  /** Hex Ed25519 signature under `predecessor.publicKey` on a succession; null on a genesis. */
+  /** Signature under `predecessor.publicKey`, in that key's own form, on a succession; null on a genesis. */
   predecessorSignature: string | null;
   createdAt: string;
 }
