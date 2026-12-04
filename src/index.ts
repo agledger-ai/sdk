@@ -475,6 +475,7 @@ export type {
   SchemaChainExport,
   AuditVaultExportEntry,
   AuditVaultExportMetadata,
+  SchemaChainExportMetadata,
   AuditVaultExportPage,
   FederationPeerInboundKind,
   FederationLegReason,

@@ -7,8 +7,10 @@ import type {
   AuditExportEntry,
   AuditExportHistorySeal,
   AuditSignatureCoverage,
+  AuditVaultExportPage,
   ConformanceResponse,
   RecordAuditExport,
+  SchemaChainExport,
   SignedStatement,
   SignedStatementAttestation,
   VaultBatchHead,
@@ -92,6 +94,13 @@ describe('Server 4.0.0 vault response types', () => {
 
   it('signature coverage counts entries a batch head does not cover yet', () => {
     expectTypeOf<AuditSignatureCoverage['pendingBatch']>().toEqualTypeOf<number>();
+  });
+
+  it('every page of the bulk and schema-chain exports states its read time', () => {
+    expectTypeOf<AuditVaultExportPage['exportMetadata']['exportDate']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<SchemaChainExport['exportMetadata']['exportDate']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<SchemaChainExport['exportMetadata']['batchHeads']>().toEqualTypeOf<VaultBatchHead[] | undefined>();
+    expectTypeOf<SchemaChainExport['exportMetadata']['historySeals']>().toEqualTypeOf<AuditExportHistorySeal[] | undefined>();
   });
 
   it('an audit export carries batch proofs, batch heads and history seals', () => {

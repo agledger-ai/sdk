@@ -833,11 +833,18 @@ follow the page before it). `result.verdict` is the worst chain's, `'failed'`
 on any finding on the pages themselves (`result.findings`), and `null` when the
 walk holds no entries, since nothing was verified.
 
-`exportDate` is when the last page was read (RFC 3339): a batched entry with no
-inclusion proof yet, written within 300 seconds before it, reads as waiting for
-its batch head. Without it each such entry fails `BATCH_UNATTESTED`, and
-`result.readTime.undated` lists them. Each page's NDJSON text
-(`?format=ndjson`) is accepted in place of the parsed page.
+Each page states when the Server read it, `exportMetadata.exportDate`, and a
+batched entry served on a page with no inclusion proof is judged against that
+page's own read time: written within 300 seconds before it, the entry reads as
+waiting for its batch head; written earlier, it fails `BATCH_UNATTESTED`. The
+`exportDate` option is when the last page was read (RFC 3339), for pages that
+state no read time (a Server before 4.0.0 serves those); a page that states
+one is read at its own. A batched entry on a page nothing dates fails
+`BATCH_UNATTESTED`, and `result.readTime.undated` lists them.
+`result.readTime.source` says which source dated the walk (`'pages'`,
+`'option'` or `'mixed'`), and `readTime.chains` each chain. Each page's NDJSON
+text (`?format=ndjson`) is accepted in place of the parsed page; its metadata
+line carries `exportDate` and `hasMore`.
 `result.serverStatement` is what the pages stated about themselves, unsigned and
 no part of the verdict.
 
@@ -866,8 +873,8 @@ Pass the pages of `GET /v1/audit-vault/checkpoints`
 (`audit.vaultCheckpoints.listPages()`) as `checkpoints`: each checkpoint filed
 under a chain the walk holds is verified and held to the entry at its
 position, so a different `payloadHash` fails `CHECKPOINT_HASH_MISMATCH`, and
-one signed before `exportDate` above the last entry of a chain whose tip the
-walk establishes fails `CHECKPOINT_ROW_MISSING`. A chain held from position 1
+one signed before the walk's read time above the last entry of a chain whose
+tip the walk establishes fails `CHECKPOINT_ROW_MISSING`. A chain held from position 1
 to a position a checkpoint signs is `'whole'` through it. `result.query` (bulk)
 says which filter the pages establish, from the walk's cursors or a page's
 `bulkExport.queryHash`; when none is established every chain is a slice.
@@ -891,10 +898,12 @@ console.log(held.query.established, held.query.filter);
 ```
 
 `anchorDocuments` on a walk compares each anchor document with the chain it
-signs, as on `verifyExport`, judged through `exportDate` less one second (a
-schema-chain walk through its checkpoint block when it applies one). With no
-`exportDate`, an anchor at or below the last entry the walk holds of its chain
-is judged and one above it is listed. On a slice, an anchor outside the run
+signs, as on `verifyExport`, judged through the walk's read time (the latest
+page read time) less one second (a schema-chain walk through its checkpoint
+block when it applies one). With no read time, an anchor at or below the last
+entry the walk holds of its chain is judged and one above it is listed. Where
+more than one failure applies to a chain, `brokenAt` names an acknowledgement
+that does not verify first, then a fork, then a cut or a rewrite. On a slice, an anchor outside the run
 held reads `chain_held_in_part`, and one of a chain the walk does not hold
 `chain_not_held`. The acknowledgements of lost history come from the
 platform-ops chain when the walk holds it whole (a walk under a platform key).

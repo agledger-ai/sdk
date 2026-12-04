@@ -168,11 +168,18 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  * pages themselves (`result.findings`); it is `null` when the walk holds no
  * entries (`result.empty`), since nothing was verified. Read `verdict`.
  *
- * `options.exportDate` is when the last page was read (RFC 3339): a batched
- * entry with no inclusion proof yet, written within 300 seconds before it,
- * reads as waiting for its batch head. Without it each such entry fails
- * `BATCH_UNATTESTED` and `result.readTime.undated` lists them. An option this
- * function does not read throws `TypeError`, as on `verifyExport`.
+ * Each page states when the Server read it (`exportMetadata.exportDate`), and
+ * a batched entry served on a page with no inclusion proof is judged against
+ * that page's own read time: written within 300 seconds before it, the entry
+ * reads as waiting for its batch head; written earlier, it fails
+ * `BATCH_UNATTESTED`. `options.exportDate` is when the last page was read
+ * (RFC 3339), for pages that state no read time (a Server before 4.0.0
+ * serves those); a page that states one is read at its own. A batched entry
+ * on a page nothing dates fails `BATCH_UNATTESTED`, and
+ * `result.readTime.undated` lists them. `result.readTime` says which source
+ * dated the walk (`'pages'`, `'option'` or `'mixed'`) and each chain
+ * (`readTime.chains`). An option this function does not read throws
+ * `TypeError`, as on `verifyExport`.
  *
  * Each chain is verified through the last position the walk holds of it, and
  * `chains[].heldTo` says what holds it there: `'page_content'`, or
@@ -181,15 +188,18 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  * yields them) lists a signed checkpoint of that position. Each listed
  * checkpoint filed under a chain the walk holds is verified and held to the
  * entry at its position: a different `payloadHash` fails
- * `CHECKPOINT_HASH_MISMATCH`, and one signed before `exportDate` above the
- * last entry of a chain whose tip the walk establishes fails
+ * `CHECKPOINT_HASH_MISMATCH`, and one signed before the walk's read time
+ * above the last entry of a chain whose tip the walk establishes fails
  * `CHECKPOINT_ROW_MISSING`. A chain held from position 1 to a position a
  * checkpoint signs is `'whole'` through it.
  *
  * `options.anchorDocuments` compares each anchor document with the chain it
- * signs, as on `verifyExport`, judged through `exportDate` less one second;
- * with no `exportDate` an anchor at or below the last entry the walk holds of
- * its chain is judged and one above it is listed. On a slice, an anchor
+ * signs, as on `verifyExport`, judged through the walk's read time (the
+ * latest page read time, `result.readTime.exportDate`) less one second; with
+ * no read time an anchor at or below the last entry the walk holds of its
+ * chain is judged and one above it is listed. Where more than one failure
+ * applies to a chain, `brokenAt` names an acknowledgement that does not
+ * verify first, then a fork, then a cut or a rewrite. On a slice, an anchor
  * outside the run held reads `chain_held_in_part`. The acknowledgements of
  * lost history come from the platform-ops chain when the walk holds it whole
  * (a walk under a platform key). `result.anchors` gives every verdict with
@@ -233,9 +243,9 @@ export function verifyBulkExport(
  * checkpoint key derived from it (`result.checkpointKey`, the same as
  * `schemaCheckpointKey(orgId)`); entries that sign different org ids fail.
  * `options.expectedEntryCount` holds the chain to a length taken out of band.
- * Without `options.exportDate`, the latest
- * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state dates the
- * read. `options.checkpoints` and `options.anchorDocuments` are read as on a
+ * Each page is read at its own `exportMetadata.exportDate`, as on a bulk
+ * walk; a page that states none is dated by `options.exportDate`, else by the
+ * latest `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state. `options.checkpoints` and `options.anchorDocuments` are read as on a
  * bulk walk; anchors are judged through the first page's
  * `anchorsJudgedThroughIat`, with its acknowledgements of lost history, when
  * the walk applies that page's checkpoint block. `result.serverStatement` is what the first page stated about the

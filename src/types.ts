@@ -8372,7 +8372,7 @@ export interface SchemaChainExportParams {
  */
 export interface SchemaChainExport {
   data: Array<Record<string, unknown>>;
-  exportMetadata: Record<string, unknown>;
+  exportMetadata: SchemaChainExportMetadata;
   chainMetadata: {
     chain: 'schema';
     orgId?: string | null;
@@ -8440,6 +8440,14 @@ export interface AuditVaultExportEntry {
 export interface AuditVaultExportMetadata {
   exportFormatVersion?: string;
   canonicalization?: string;
+  /**
+   * When the Server read this page (RFC 3339), taken after its entries and
+   * their batch proofs. A batched entry served on the page without `batch`
+   * had no signed head at this instant: `@agledger/sdk/verify` judges it
+   * against this time and the 300-second grace. Every page carries its own;
+   * with `format: 'ndjson'` the metadata line carries it.
+   */
+  exportDate?: string;
   signingPublicKey?: string | null;
   signingPublicKeys?: Record<string, string>;
   signingKeyWindows?: Record<string, unknown>;
@@ -8449,6 +8457,12 @@ export interface AuditVaultExportMetadata {
   /** The signed batch heads covering this page's batched entries. */
   batchHeads?: VaultBatchHead[];
   [key: string]: unknown;
+}
+
+/** `exportMetadata` of `compliance.exportSchemaChain()`: the bulk export's fields, and the history seals with this chain's proof. */
+export interface SchemaChainExportMetadata extends AuditVaultExportMetadata {
+  /** On a Server with classical key history: every history seal, each with this chain's proof. */
+  historySeals?: AuditExportHistorySeal[];
 }
 
 /**
