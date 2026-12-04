@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { algorithmByName, runtimeCanCompute } from '@agledger/verify-core';
 import { verifyExport } from '../verify/verify-export.js';
 import type { VerifyExportOptions, FailureCode } from '../verify/verify-export.js';
 import type { RecordAuditExport } from '../types.js';
@@ -13,11 +14,20 @@ import type { RecordAuditExport } from '../types.js';
  * the SDK ever re-wraps the result and drops `brokenAt.code`, these vectors
  * fail loudly. The verify-core package runs the same corpus directly; this is
  * the through-the-SDK mirror.
+ *
+ * The rules are the corpus's own SPEC.md ("What a runner does"): a vector is
+ * skipped only when this host cannot compute an algorithm its
+ * `requiresAlgorithms` names; a fail's first failure carries `failureCode`
+ * (at `brokenAt` when given); `expectVerdict`, when present, is the verdict,
+ * and absent, a pass given `trustAnchors` reads `trusted`; and
+ * `expectSignatureCoverage`, when present, equals the reported counts.
  */
 
 const HERE = import.meta.dirname;
 // src/__tests__ -> repo root is two levels up (standalone source-of-truth repo).
 const CONFORMANCE_DIR = join(HERE, '..', '..', 'testdata', 'conformance');
+/** Server 3.0.0 output, frozen: the pinned-on-anchoredFrom replay below holds a property of that corpus. */
+const SERVER_3_DIR = join(HERE, 'fixtures', 'server-3.0.0');
 
 interface ManifestVector {
   file: string;
@@ -36,33 +46,50 @@ interface ManifestVector {
      * on a vector that was never actually exercised.
      */
     agentKeysFile?: string;
+    /** `sha256:<hex>` pins the export's key statements are walked from. */
+    trustAnchors?: string[];
   };
   expectSignatureCoverage?: { signed: number; unsigned: number; skipped: number };
+  /** The verdict to compare; absent, a pass given trustAnchors reads `trusted`. */
+  expectVerdict?: 'trusted' | 'unanchored' | 'failed';
+  /** Every signature algorithm the vector needs. */
+  requiresAlgorithms: string[];
 }
 
 interface Manifest {
   vectors: ManifestVector[];
 }
 
-function loadJson<T>(relPath: string): T {
-  return JSON.parse(readFileSync(join(CONFORMANCE_DIR, relPath), 'utf8')) as T;
+function loadJson<T>(relPath: string, root = CONFORMANCE_DIR): T {
+  return JSON.parse(readFileSync(join(root, relPath), 'utf8')) as T;
 }
 
 const manifest = loadJson<Manifest>('manifest-export.json');
 const exportVectors = manifest.vectors.filter((v) => v.kind === 'export');
+const server3Vectors = loadJson<Manifest>('manifest-export.json', SERVER_3_DIR).vectors.filter((v) => v.kind === 'export');
 
-function optionsFor(vector: ManifestVector): VerifyExportOptions {
+/** The algorithms a vector names that this host cannot compute: the one reason to skip it. */
+function uncomputable(vector: ManifestVector): string[] {
+  return vector.requiresAlgorithms.filter((name) => {
+    const algorithm = algorithmByName(name);
+    return algorithm === null || !runtimeCanCompute(algorithm);
+  });
+}
+
+function optionsFor(vector: ManifestVector, root = CONFORMANCE_DIR): VerifyExportOptions {
   const options: VerifyExportOptions = {};
   if (vector.options?.keysFile) {
-    options.publicKeys = loadJson<Record<string, string>>(vector.options.keysFile);
+    options.publicKeys = loadJson<Record<string, string>>(vector.options.keysFile, root);
   }
   if (vector.options?.requireKeyId) options.requireKeyId = vector.options.requireKeyId;
   if (vector.options?.requireSuppliedKeys) options.requireSuppliedKeys = true;
   if (vector.options?.agentKeysFile) {
     options.agentKeys = loadJson<NonNullable<VerifyExportOptions['agentKeys']>>(
       vector.options.agentKeysFile,
+      root,
     );
   }
+  if (vector.options?.trustAnchors) options.trustAnchors = vector.options.trustAnchors;
   return options;
 }
 
@@ -72,7 +99,7 @@ const STRANGER = `sha256:${'ab'.repeat(32)}`;
 // An option this runner does not map runs the vector without it, and a renamed
 // key (requireOutOfBandKeys became requireSuppliedKeys) then passes or fails
 // for the wrong reason. Fail on any key not listed here.
-const MAPPED_OPTIONS = new Set(['keysFile', 'requireKeyId', 'requireSuppliedKeys', 'agentKeysFile']);
+const MAPPED_OPTIONS = new Set(['keysFile', 'requireKeyId', 'requireSuppliedKeys', 'agentKeysFile', 'trustAnchors']);
 
 describe('verifyExport: shared conformance corpus', () => {
   it('maps every option the manifest uses', () => {
@@ -80,20 +107,25 @@ describe('verifyExport: shared conformance corpus', () => {
     expect([...used].filter((k) => !MAPPED_OPTIONS.has(k))).toEqual([]);
   });
 
-  it('corpus is present', () => {
+  it('corpus is present, and every vector names the algorithms it needs', () => {
     expect(exportVectors.length).toBeGreaterThan(0);
+    for (const v of exportVectors) expect(Array.isArray(v.requiresAlgorithms) && v.requiresAlgorithms.length > 0, v.file).toBe(true);
   });
 
   for (const vector of exportVectors) {
     const label = `${vector.file} -> ${vector.expect}${vector.failureCode ? ` (${vector.failureCode})` : ''}`;
-    it(label, () => {
+    it.skipIf(uncomputable(vector).length > 0)(label, () => {
       const exportData = loadJson<RecordAuditExport>(vector.file);
       const result = verifyExport(exportData, optionsFor(vector));
 
       expect(result.valid).toBe(vector.expect === 'pass');
-      // The manifest pins no anchor, so no verdict here is a trusted one.
-      expect(result.keyTrust.status).toBe('no_anchor');
-      expect(result.optionalChecks.key_anchoring).toBe('skipped_no_input');
+      if (vector.expectVerdict !== undefined) expect(result.verdict).toBe(vector.expectVerdict);
+      else if (vector.expect === 'pass' && vector.options?.trustAnchors) expect(result.verdict).toBe('trusted');
+      // Without a pin no walk runs, so no verdict is a trusted one.
+      if (!vector.options?.trustAnchors) {
+        expect(result.keyTrust.status).toBe('no_anchor');
+        expect(result.optionalChecks.key_anchoring).toBe('skipped_no_input');
+      }
 
       if (vector.expect === 'fail') {
         expect(result.brokenAt?.code).toBe(vector.failureCode);
@@ -112,20 +144,23 @@ describe('verifyExport: shared conformance corpus', () => {
 });
 
 describe('verifyExport: the same corpus pinned on the key each export names', () => {
-  // With trustAnchors every verdict is unchanged except the one whose key no
+  // Server 3.0.0 exports, each signed by one key line, so a pin on the key the
+  // export names leaves every verdict unchanged except the one whose key no
   // signed statement admits: the substituted key passes unpinned (it is
-  // embedded in the export) and fails once the walk runs.
+  // embedded in the export) and fails once the walk runs. From Server 4.0.0 a
+  // walk pinned on an ML-DSA key alone does not reach the classical keys it
+  // succeeded, so the live corpus pins those vectors itself.
   const UNANCHORED_WHEN_PINNED: Record<string, { position: number }> = {
     'export/key-substitution.json': { position: 2 },
   };
 
-  for (const vector of exportVectors) {
+  for (const vector of server3Vectors) {
     const override = vector.expect === 'pass' ? UNANCHORED_WHEN_PINNED[vector.file] : undefined;
-    const label = `${vector.file} pinned -> ${override ? 'fail (CHAIN_SIGNING_KEY_UNANCHORED)' : vector.expect}`;
+    const label = `server-3.0.0 ${vector.file} pinned -> ${override ? 'fail (CHAIN_SIGNING_KEY_UNANCHORED)' : vector.expect}`;
     it(label, () => {
-      const exportData = loadJson<RecordAuditExport>(vector.file);
+      const exportData = loadJson<RecordAuditExport>(vector.file, SERVER_3_DIR);
       const anchor = exportData.exportMetadata.anchoredFrom ?? STRANGER;
-      const result = verifyExport(exportData, { ...optionsFor(vector), trustAnchors: [anchor] });
+      const result = verifyExport(exportData, { ...optionsFor(vector, SERVER_3_DIR), trustAnchors: [anchor] });
 
       if (override) {
         expect(result.valid).toBe(false);

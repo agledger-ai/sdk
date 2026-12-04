@@ -434,12 +434,30 @@ describe('verifyExport with a peer federation key history', () => {
     expect(r.federationWire).toEqual({ present: 0, verified: 0, failed: 0, afterRetirement: 0 });
   });
 
-  it('refuses a history that was altered', () => {
-    const altered = structuredClone(history);
-    altered.statements[1]!.payload = altered.statements[1]!.payload.replace('04:22:03', '04:21:03');
-    expect(() => verifyExport(exported, { federationKeys: [{ hubId: history.hubId!, publicKey: newest, history: altered }] })).toThrow(
-      /does not hold/,
-    );
+  it('leaves out a statement that does not verify, and refuses a history in which none left admits the pinned key', () => {
+    const oldest = (JSON.parse(history.statements[0]!.payload) as { subject: { publicKey: string } }).subject.publicKey;
+    // Spoil the subject's signature on each statement named.
+    const spoiled = (statements: number[]) => {
+      const altered = structuredClone(history) as FederationKeyHistory & { statements: Array<{ subjectSignature: string }> };
+      for (const i of statements) {
+        const sig = altered.statements[i]!.subjectSignature;
+        altered.statements[i]!.subjectSignature = (sig[0] === '0' ? '1' : '0') + sig.slice(1);
+      }
+      return altered;
+    };
+    // The succession to the newest key still verifies, so a pin on it is admitted.
+    const one = verifyExport(exported, { federationKeys: [{ hubId: history.hubId!, publicKey: newest, history: spoiled([1]) }] });
+    expect(one.valid).toBe(true);
+    // The oldest key rests only on its genesis and the succession it hands over in.
+    let thrown: unknown;
+    try {
+      verifyExport(exported, { federationKeys: [{ hubId: history.hubId!, publicKey: oldest, history: spoiled([0, 1]) }] });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect((thrown as { code?: string }).code).toBe('FEDERATION_KEY_HISTORY_INVALID');
+    expect((thrown as Error).message).toMatch(/is a key the history given for it admits.*2 statement\(s\) do not verify and take no part/);
   });
 });
 
