@@ -728,12 +728,12 @@ Register Signed Statements with the Transparency Service and retrieve Transparen
 Statements (Signed Statement + Receipt(s)):
 
 ```typescript
-const receipt = await client.scitt.entries.register(signedStatement);
-// COSE_Sign1 Merkle inclusion proof per draft-ietf-cose-merkle-tree-proofs-18
+const { receipt, entryId } = await client.scitt.entries.register(signedStatement);
+// receipt: COSE_Sign1 Merkle inclusion proof per draft-ietf-cose-merkle-tree-proofs-18
+// entryId: the entry the Server created, read from the response's Location header
+// (null only if something between you and the Server removed that header)
 
-// The Receipt names its entry: the `sub` claim (2) of the CWT claims (label 15)
-// in its protected header is the entry id.
-const transparent = await client.scitt.entries.get(entryId);
+const transparent = await client.scitt.entries.get(entryId!);
 // Transparent Statement: Signed Statement with one or more Receipts embedded
 
 const keys = await client.scitt.keys.list();

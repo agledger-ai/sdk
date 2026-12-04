@@ -78,6 +78,16 @@ export class ScittResource {
   }
 }
 
+/** What {@link ScittEntriesResource.register} returns. */
+export interface ScittRegistration {
+  /** The Receipt: tagged COSE_Sign1 bytes carrying the Merkle inclusion proof. */
+  receipt: Uint8Array;
+  /** The id of the entry created, read from `Location`; null when the response carried no such header. */
+  entryId: string | null;
+  /** The `Location` header as the Server sent it, or null. */
+  location: string | null;
+}
+
 export class ScittEntriesResource {
   constructor(private readonly http: HttpClient) {}
 
@@ -85,16 +95,21 @@ export class ScittEntriesResource {
    * Register a customer-prepared Signed Statement.
    *
    * @param signedStatement Tagged COSE_Sign1 bytes (the Signed Statement).
-   * @returns The Receipt as tagged COSE_Sign1 bytes. Per SCITT spec, posting
-   *   the same bytes twice creates two distinct entries.
+   * @returns The Receipt as tagged COSE_Sign1 bytes, with the id of the entry
+   *   the Server created (the last segment of its `Location` header, the id
+   *   {@link get} takes) and that header as sent. Per SCITT spec, posting the
+   *   same bytes twice creates two distinct entries.
    */
-  register(signedStatement: Uint8Array, options?: RequestOptions): Promise<Uint8Array> {
-    return this.http.requestBinary('POST', '/v1/scitt/entries', {
+  async register(signedStatement: Uint8Array, options?: RequestOptions): Promise<ScittRegistration> {
+    const { bytes, headers } = await this.http.requestBinaryResponse('POST', '/v1/scitt/entries', {
       ...options,
       body: signedStatement,
       contentType: 'application/cose',
       accept: 'application/cose',
     });
+    const location = headers.get('location');
+    const segment = location?.split(/[?#]/, 1)[0]!.split('/').findLast((part) => part !== '') ?? null;
+    return { receipt: bytes, entryId: segment === null ? null : decodeURIComponent(segment), location };
   }
 
   /**

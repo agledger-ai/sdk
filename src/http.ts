@@ -500,6 +500,23 @@ export class HttpClient {
       params?: Record<string, unknown>;
     } & RequestOptions = {},
   ): Promise<Uint8Array> {
+    return (await this.requestBinaryResponse(method, path, opts)).bytes;
+  }
+
+  /**
+   * {@link requestBinary}, returning the response headers beside the bytes:
+   * a binary 201 names what it created only in its `Location` header.
+   */
+  async requestBinaryResponse(
+    method: 'GET' | 'POST',
+    path: string,
+    opts: {
+      body?: Uint8Array;
+      contentType?: string;
+      accept?: string;
+      params?: Record<string, unknown>;
+    } & RequestOptions = {},
+  ): Promise<{ bytes: Uint8Array; headers: Headers }> {
     const url = this.buildUrl(path, opts.params);
     const idempotencyKey =
       method === 'POST'
@@ -507,7 +524,7 @@ export class HttpClient {
         : undefined;
     const headers: Record<string, string> = {};
     if (opts.body) headers['Content-Type'] = opts.contentType ?? 'application/octet-stream';
-    return this.send<Uint8Array>({
+    return this.send<{ bytes: Uint8Array; headers: Headers }>({
       method,
       url,
       accept: opts.accept ?? 'application/octet-stream',
@@ -516,7 +533,7 @@ export class HttpClient {
       headers,
       idempotencyKey,
       signature: await this.signatureHeaders(opts, opts.body),
-      readOk: async (response) => new Uint8Array(await response.arrayBuffer()),
+      readOk: async (response) => ({ bytes: new Uint8Array(await response.arrayBuffer()), headers: response.headers }),
       readFailure: async (response) => {
         const bytes = new Uint8Array(await response.arrayBuffer());
         return { body: binaryErrorBody(response, bytes), raw: bytes };

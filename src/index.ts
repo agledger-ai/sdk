@@ -1,5 +1,6 @@
 // Client
 export { AgledgerClient, createFederationClient } from './client.js';
+export type { ScittRegistration } from './resources/scitt.js';
 
 // OIDC workload identity: exchange an IdP token for a short-lived cert
 export { oidcCertCredential, OidcExchangeError } from './auth/oidc-cert.js';
