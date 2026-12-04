@@ -4337,7 +4337,7 @@ export interface ConformanceResponse {
      * federation signing key configured). Says nothing about peers.
      */
     federation?: boolean;
-    [key: string]: boolean | string | string[] | undefined;
+    [key: string]: boolean | number | string | string[] | undefined;
   };
   /** Number of registered contract types in this org. */
   contractTypes?: number;
