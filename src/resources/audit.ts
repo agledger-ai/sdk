@@ -90,6 +90,9 @@ export class OrgReadsCheckpointsResource {
    *
    * `leaf` is the zero-based Merkle position, which is what
    * {@link OrgAdminRead.leafIndex} carries: pass that value straight through.
+   * Every proof served reproduces the checkpoint's signed root. A 409 means the
+   * log is missing a leaf the checkpoint signed, or holds leaf hashes that no
+   * longer reproduce that root; `admin.vault.scan` checks every leaf.
    */
   proof(id: string, leaf: number, options?: RequestOptions): Promise<OrgReadsInclusionProof> {
     return this.http.get<OrgReadsInclusionProof>(

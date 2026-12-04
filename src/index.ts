@@ -424,6 +424,8 @@ export type {
   VaultScanBrokenChain,
   VaultScanGlobalChains,
   VaultScanBreakReason,
+  VaultScanUncheckedRecord,
+  VaultScanUncheckedChain,
   VaultScanFirstFinding,
   VaultScanFirstFindingReason,
   VaultScanOrgAdminReads,

@@ -21,8 +21,17 @@ import type {
   SchemaPreviewResult,
   TypeSchema,
   VaultBatchHead,
+  VaultScanBreakReason,
+  VaultScanFirstFindingReason,
+  VaultScanGlobalChains,
   VaultScanJob,
+  VaultScanResult,
+  VaultScanUncheckedChain,
+  VaultScanUncheckedRecord,
 } from '../types.js';
+
+/** The literal members of an open union, without its `string & {}` arm. */
+type NamedMembers<T> = T extends unknown ? (string extends T ? never : T) : never;
 
 function mockFetch(body: unknown = {}) {
   return vi.fn().mockResolvedValue({
@@ -107,6 +116,32 @@ describe('Server 4.0.0 response fields', () => {
     expectTypeOf<OpsSummary>().toHaveProperty('secretRotation');
     expectTypeOf<OrgReadsCheckpointingSchedule['uncoveredLeaves']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<VaultScanJob['failure']>().toEqualTypeOf<string | null | undefined>();
+  });
+
+  it('a vault scan lists the chains its host could not check apart from the breaks', async () => {
+    expectTypeOf<VaultScanResult['uncheckedRecords']>().toEqualTypeOf<VaultScanUncheckedRecord[] | undefined>();
+    expectTypeOf<VaultScanUncheckedRecord>().toEqualTypeOf<{ recordId: string; position: number }>();
+    expectTypeOf<VaultScanGlobalChains['uncheckedChains']>().toEqualTypeOf<VaultScanUncheckedChain[] | undefined>();
+    expectTypeOf<VaultScanUncheckedChain>().toEqualTypeOf<{ chain: 'admin' | 'schema'; orgId: string | null; position: number }>();
+    expectTypeOf<'unsupported_algorithm'>().toExtend<VaultScanFirstFindingReason>();
+    // The break union is open (`string & {}`), so check its named members only.
+    expectTypeOf<'unsupported_algorithm'>().not.toExtend<NamedMembers<VaultScanBreakReason>>();
+    expectTypeOf<'signature_invalid'>().toExtend<NamedMembers<VaultScanBreakReason>>();
+
+    const result = {
+      recordsScanned: 2, verified: 1, broken: 0, signatureErrors: 0, unsupportedAlgorithm: 1, healthy: true,
+      recordsMissingChain: 0, missingChainRecords: [], brokenRecords: [], brokenRecordsTruncated: false,
+      uncheckedRecords: [{ recordId: 'rec-1', position: 0 }],
+      globalChains: {
+        total: 1, verified: 0, broken: 0, signatureErrors: 0, unsupportedAlgorithm: 1,
+        uncheckedChains: [{ chain: 'admin', orgId: null, position: 3 }], brokenChains: [], brokenChainsTruncated: false,
+      },
+    };
+    const fetch = mockFetch({ jobId: 'job-1', state: 'completed', result });
+    const client = new AgledgerClient({ apiKey: 'agl_plt_test', baseUrl: 'https://agledger.test', fetch: fetch as unknown as typeof globalThis.fetch });
+    const job = await client.admin.vault.scan.status('job-1');
+    expect(job.result?.uncheckedRecords).toEqual([{ recordId: 'rec-1', position: 0 }]);
+    expect(job.result?.globalChains?.uncheckedChains?.[0]).toEqual({ chain: 'admin', orgId: null, position: 3 });
   });
 
   it('a dispute readjudication can decline to re-check an accepted Record', () => {

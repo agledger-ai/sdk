@@ -6810,7 +6810,11 @@ export interface VaultCheckpointingSchedule {
  * `accounted_checkpoint_only` is a chain with no entry whose only checkpoints
  * are ones a `VAULT_DISTRUSTED_KEYS` entry accounts for (see
  * {@link VaultScanResult.distrustedCheckpoints}): nothing vouches for it. On a
- * record-less chain it is reported for the platform-ops chain only.
+ * record-less chain it is reported for the platform-ops chain only. Every
+ * reason is a break: a chain this host could not check (an entry under an
+ * algorithm it cannot compute) is in {@link VaultScanResult.uncheckedRecords}
+ * or {@link VaultScanGlobalChains.uncheckedChains} instead, and
+ * `unsupported_algorithm` remains a {@link VaultScanFirstFindingReason}.
  */
 export type VaultScanBreakReason =
   | 'chain_broken_at'
@@ -6826,7 +6830,6 @@ export type VaultScanBreakReason =
   | 'signature_missing'
   | 'signing_key_unpublished'
   | 'signing_key_unanchored'
-  | 'unsupported_algorithm'
   | 'signing_key_drift'
   | 'key_expired'
   | 'key_not_yet_active'
@@ -6900,6 +6903,28 @@ export interface VaultScanBrokenChain {
 }
 
 /**
+ * A record chain a vault scan could not check on its host: an entry is signed
+ * under an algorithm the host cannot compute (Ed25519 or ML-DSA history on a
+ * FIPS host). Not a finding. Verify it off-host from its audit export or a
+ * vault dump.
+ */
+export interface VaultScanUncheckedRecord {
+  recordId: string;
+  /** Chain position of the first entry this host cannot check. */
+  position: number;
+}
+
+/** A record-less chain a vault scan could not check on its host. Not a finding. */
+export interface VaultScanUncheckedChain {
+  /** `admin` is the single platform-ops chain; `schema` is one org's schema chain. */
+  chain: 'admin' | 'schema';
+  /** The org whose schema chain it is; null for the platform-ops chain and platform-level schema events. */
+  orgId: string | null;
+  /** Chain position of the first entry this host cannot check. */
+  position: number;
+}
+
+/**
  * The record-less chains a full scan walks: the platform-ops chain
  * (admin key + account events) and each org's schema-registration chain. These
  * have no `records` row, so the per-record scan cannot see them; a tamper here
@@ -6912,9 +6937,17 @@ export interface VaultScanGlobalChains {
   broken: number;
   /** Subset of `broken`, broken on per-entry signature verification. */
   signatureErrors: number;
-  /** Chains holding an entry under an algorithm this build cannot verify. */
+  /**
+   * Chains holding an entry under an algorithm this host cannot compute. Not
+   * checked here and not findings; each is listed in `uncheckedChains`.
+   */
   unsupportedAlgorithm?: number;
-  /** Capped at 100 entries; `brokenChainsTruncated === true` means more broke. */
+  /**
+   * The chains `unsupportedAlgorithm` counts, capped at 100: not checked on
+   * this host, not findings, and not in `brokenChains`.
+   */
+  uncheckedChains?: VaultScanUncheckedChain[];
+  /** Capped at 100 entries; `brokenChainsTruncated === true` means more broke. Every entry is a break. */
   brokenChains: VaultScanBrokenChain[];
   brokenChainsTruncated: boolean;
   /**
@@ -7031,8 +7064,8 @@ export interface VaultScanResult {
   /**
    * Record chains this host cannot verify because the key's algorithm is not
    * available to it (Ed25519 history on a FIPS host). Not in `broken` and not
-   * in `healthy`; listed under `brokenRecords` with reason
-   * `unsupported_algorithm`. Verify them off-host with the offline verifier.
+   * in `healthy`; each is listed in {@link uncheckedRecords}. Verify them
+   * off-host with the offline verifier.
    * A chain that also breaks at or after that entry is in `broken` instead,
    * with `firstFinding` naming the unsupported entry.
    */
@@ -7062,8 +7095,19 @@ export interface VaultScanResult {
   recordsMissingChain: number;
   /** Ids behind {@link recordsMissingChain}, newest first, capped at 100. */
   missingChainRecords: string[];
+  /**
+   * The record chains `broken` counts, capped at 100. Every entry is a break:
+   * a chain this host could not check is in {@link uncheckedRecords} instead.
+   */
   brokenRecords: VaultScanBrokenRecord[];
   brokenRecordsTruncated: boolean;
+  /**
+   * The record chains {@link unsupportedAlgorithm} counts, capped at 100: an
+   * entry is signed under an algorithm this host cannot compute, so the chain
+   * was not checked here. None is a finding. Verify each off-host from its
+   * audit export or a vault dump.
+   */
+  uncheckedRecords?: VaultScanUncheckedRecord[];
   /**
    * Record chains whose only findings are entries a `VAULT_DISTRUSTED_KEYS`
    * key signed before a key this Server trusts retired it
