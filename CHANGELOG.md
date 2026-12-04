@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **`verifyExport` verifies exports from a Server that signs entries in batches**, through `@agledger/verify-core`: an entry with the batch marker is checked through its inclusion proof and the signed batch head. `signatureCoverage` gains `batched` and `pending`, and an entry's `signature` can be `pending` (written just before the export, no head covers it yet, not counted in `verifiedEntries`).
+- **`federationKeys` takes ML-DSA-87 and ES384 keys**, and ML-DSA and ES384 vault keys verify.
+
 ### Changed
 
 - **`ConformanceResponse.capabilities`** follows the Server's current `/v1/conformance`. `ed25519Signatures` is gone: read `signingAlgorithms`, which lists what the Server signs with (`ML-DSA-87` by default, `ES384` on a FIPS-mode host). New `vaultSigningCadence` (`per-entry` or `batched`). A capability value can now be a string, so the index signature is `boolean | string | string[] | undefined`.

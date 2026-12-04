@@ -128,7 +128,7 @@ describe('verifyExport: COSE_Sign1 (format 2.0)', () => {
     expect(result.verifiedEntries).toBe(3);
     expect(result.totalEntries).toBe(3);
     expect(result.brokenAt).toBeUndefined();
-    expect(result.signatureCoverage).toEqual({ signed: 3, unsigned: 0, skipped: 0, total: 3 });
+    expect(result.signatureCoverage).toEqual({ signed: 3, unsigned: 0, skipped: 0, total: 3, pending: 0, batched: 0 });
     expect(result.entries.every((e) => e.valid && e.signature === 'ok')).toBe(true);
   });
 
