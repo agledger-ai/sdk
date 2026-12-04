@@ -792,7 +792,10 @@ the walk served them. `compliance.exportAuditVaultPages()` and
 `compliance.exportSchemaChainPages()` yield those pages whole, each with the
 keys and key statements its entries verify under (`exportAuditVaultAll()`
 yields entries alone, which verify against nothing). A held-back page is
-yielded too, and its cursor resent after `retryAfterSeconds`.
+yielded too, and its cursor resent after `retryAfterSeconds`. Both exports,
+and the checkpoint listing below, take an org admin key (an agent key gets 403
+`WRONG_STRUCTURAL_ROLE`); a platform key's bulk walk also holds the
+platform-ops chain.
 
 ```typescript
 import { verifyBulkExport, type VerifyBulkExportResult } from '@agledger/sdk/verify';
@@ -857,9 +860,9 @@ holds it to a length taken out of band:
 import { verifySchemaChainExport } from '@agledger/sdk/verify';
 import type { SchemaChainExport } from '@agledger/sdk';
 
-const orgId = '01a23f95-ffb9-7fd5-99db-01662f3642a7';
+// An org admin key reads its own org's chain; a platform key passes { orgId }.
 const schemaPages: SchemaChainExport[] = [];
-for await (const page of client.compliance.exportSchemaChainPages({ orgId })) schemaPages.push(page);
+for await (const page of client.compliance.exportSchemaChainPages()) schemaPages.push(page);
 const schemaResult = verifySchemaChainExport(schemaPages, {
   trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
 });
