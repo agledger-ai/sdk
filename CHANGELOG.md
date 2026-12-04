@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **`verifyExport` verifies exports from a Server that signs entries in batches**, through `@agledger/verify-core`: an entry with the batch marker is checked through its inclusion proof and the signed batch head. `signatureCoverage` gains `batched` and `pending`, and an entry's `signature` can be `pending` (written just before the export, no head covers it yet, not counted in `verifiedEntries`).
 - **`federationKeys` takes ML-DSA-87 and ES384 keys**, and ML-DSA and ES384 vault keys verify.
+- **`verifyExport`'s `agentKeys` takes ML-DSA-87, ML-DSA-65 and P-384 cert keys.** `AgentPublicKeyJwk` is a union of the AKP, EC and OKP key shapes.
 
 ### Changed
 
