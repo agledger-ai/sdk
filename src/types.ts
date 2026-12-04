@@ -7120,6 +7120,11 @@ export interface VaultScanJob {
    * is consuming, or when the attached workers cannot be read.
    */
   waitingOn?: VaultScanWaitingOn | null;
+  /**
+   * When `state` is `failed`: why, as the queue recorded it. A scan whose
+   * worker died on every attempt says so here. Null in every other state.
+   */
+  failure?: string | null;
   nextSteps?: NextStep[];
 }
 
