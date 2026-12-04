@@ -23,7 +23,8 @@
  */
 import { verifyAuditExport } from '@agledger/verify-core';
 
-export { NOT_A_RECORD_EXPORT, auditVaultExportKind, pinPredatesDetail, uncomputableNote, unverifiableDetail } from '@agledger/verify-core';
+export { NODE_FLOOR, NOT_A_RECORD_EXPORT, auditVaultExportKind, belowFloorNotice, pinPredatesDetail, runtimeBelowFloor, uncomputableNote, unverifiableDetail } from '@agledger/verify-core';
+export type { RuntimeBelowFloor } from '@agledger/verify-core';
 import type { VerifyExportOptions, VerifyExportResult } from '@agledger/verify-core';
 import type { RecordAuditExport } from '../types.js';
 

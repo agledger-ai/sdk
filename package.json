@@ -81,7 +81,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.6.0"
   },
   "dependencies": {
     "@agledger/verify-core": "^3.0.0"

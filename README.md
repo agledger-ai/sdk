@@ -4,7 +4,7 @@ The official TypeScript SDK for [AGLedger](https://agledger.ai): change control 
 
 Requires an AGLedger Server 2.0 or later. For a 1.x Server, use `npm i @agledger/sdk@1.12.0`, the last release that supports it.
 
-One runtime dependency, used only by opt-in entry points: `@agledger/verify-core` (offline chain verification in `@agledger/sdk/verify`, and the signature primitives behind `@agledger/sdk/webhooks`). The core client uses `fetch` and `node:crypto`, nothing else. TypeScript strict. Requires Node.js 24+.
+One runtime dependency, used only by opt-in entry points: `@agledger/verify-core` (offline chain verification in `@agledger/sdk/verify`, and the signature primitives behind `@agledger/sdk/webhooks`). The core client uses `fetch` and `node:crypto`, nothing else. TypeScript strict. Requires Node.js 24.6.0 or later, the first release that computes ML-DSA, the Server's default signing algorithm.
 
 **Learn more**
 
@@ -539,7 +539,7 @@ algorithm the verifier supports no export reads `'unverifiable'`. A check
 under a key of a type this build cannot compute is asserted by the export
 alone, and the verdict stays `'failed'`. On a `'failed'` result `brokenAt` is
 the first failure that is not a check this host could not compute, and
-`uncomputableNote(result.uncomputable)` is the line to show for those. `unverifiableDetail(result.uncomputable)` (exported from
+`uncomputableNote(result.uncomputable)` is the line to show for those. On a Node.js older than 24.6.0 the result carries `runtime: { belowFloor: true, nodeVersion, floor }`: show `belowFloorNotice(result.runtime)` first and verify again on a current Node.js before acting on the verdict (`runtimeBelowFloor()` answers the same question before any verification). `unverifiableDetail(result.uncomputable)` (exported from
 `@agledger/sdk/verify`) is the sentence to show, and the remedy is to verify
 the same export on a host whose runtime computes the algorithm. Anything else
 failing beside them makes the verdict `'failed'`.
