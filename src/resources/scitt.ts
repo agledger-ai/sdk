@@ -108,7 +108,7 @@ export class ScittEntriesResource {
       accept: 'application/cose',
     });
     const location = headers.get('location');
-    const segment = location?.split(/[?#]/, 1)[0]!.split('/').findLast((part) => part !== '') ?? null;
+    const segment = (location ?? '').replace(/[?#].*$/s, '').split('/').findLast((part) => part !== '') ?? null;
     return { receipt: bytes, entryId: segment === null ? null : decodeURIComponent(segment), location };
   }
 
