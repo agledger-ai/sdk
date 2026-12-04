@@ -65,14 +65,23 @@ const PINS = JSON.parse(readFileSync(new URL('./fixtures/es384-successor/pins.js
 describe('verifyExport on a host that refuses Ed25519, a Server that moved to ES384', () => {
   const pins = PINS['ed25519-history.json']!;
 
-  it('is unverifiable under every pin, the Ed25519 pin alone included, with the findings that follow named', () => {
-    for (const anchors of [[], [pins.es384], [pins.ed25519, pins.es384]]) {
+  it('is unverifiable with no pin, both pins, or the Ed25519 pin alone, and failed under the ES384 pin alone, a pin this host computes', () => {
+    for (const anchors of [[], [pins.ed25519, pins.es384]]) {
       expect(verifyExport(SUCCESSOR('ed25519-history.json'), anchors.length > 0 ? { trustAnchors: anchors } : {}).verdict).toBe('unverifiable');
     }
+    // Under the ES384 pin a key is trusted only through signatures this host
+    // computed; the Ed25519 key is reached only through the Ed25519 half of
+    // the succession.
+    expect(verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.es384] }).verdict).toBe('failed');
+    const both = verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.ed25519, pins.es384] });
+    expect(both.uncomputable.assumed).toBe('data');
     const result = verifyExport(SUCCESSOR('ed25519-history.json'), { trustAnchors: [pins.ed25519] });
     expect(result.verdict).toBe('unverifiable');
-    expect(result.uncomputable.consequences).toEqual(['KEY_CLOSURE_INVALID']);
-    expect(unverifiableDetail(result.uncomputable)).toContain('The other findings listed (KEY_CLOSURE_INVALID) follow from those checks');
+    expect(result.uncomputable).toMatchObject({ consequences: ['KEY_CLOSURE_INVALID'], assumed: 'data-and-key-statements', anchorAlgorithms: ['Ed25519'] });
+    const detail = unverifiableDetail(result.uncomputable);
+    expect(detail).toContain('The other findings listed (KEY_CLOSURE_INVALID) rest on key statements this host could not check');
+    expect(detail).toContain("pin the Server's current key of an algorithm this host computes");
+    expect(detail).not.toMatch(/Nothing was found wrong|with them verified, nothing fails/);
     const es384Entries = verifyExport(SUCCESSOR('es384-entries.json'), { trustAnchors: [PINS['es384-entries.json']!.ed25519] });
     expect(es384Entries.verdict).toBe('unverifiable');
   });
@@ -85,5 +94,22 @@ describe('verifyExport on a host that refuses Ed25519, a Server that moved to ES
     expect(result.entries[0]?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
     expect(result.brokenAt).toMatchObject({ position: exp.entries[2]!.chainPosition, code: 'CHAIN_HASH_MISMATCH' });
     expect(uncomputableNote(result.uncomputable)).toMatch(/^Beside that, \d+ signature checks under Ed25519 could not be computed on this host/);
+  });
+});
+
+describe('verifyExport on a host that refuses Ed25519: forgeries of a record a Server signed under ES384', () => {
+  const read = (name: string): RecordAuditExport =>
+    JSON.parse(readFileSync(new URL(`./fixtures/es384-forgeries/${name}`, import.meta.url), 'utf8')) as RecordAuditExport;
+  const pins = JSON.parse(readFileSync(new URL('./fixtures/es384-forgeries/pins.json', import.meta.url), 'utf8')) as { es384: string; ed25519: string; rows: Record<string, string> };
+
+  it('the genuine record is trusted, and every forgery failed, under the ES384 pin and under both pins', () => {
+    expect(verifyExport(read('genuine.json'), { trustAnchors: [pins.es384] }).verdict).toBe('trusted');
+    for (const file of Object.keys(pins.rows)) {
+      for (const anchors of [[pins.es384], [pins.ed25519, pins.es384]]) {
+        const result = verifyExport(read(file), { trustAnchors: anchors });
+        expect(result.verdict).toBe('failed');
+        expect(result.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      }
+    }
   });
 });

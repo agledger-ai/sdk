@@ -145,9 +145,14 @@ export type {
  * this build supports (Ed25519 on a host whose OpenSSL FIPS provider is
  * active, ML-DSA on a Node.js build without it), verified is
  * `'unverifiable'`, with `valid` false and every failure still listed:
- * nothing was found wrong and nothing was verified. Findings that follow from
+ * nothing was verified. Findings that follow from
  * those checks (under an Ed25519 pin, the closures and entries the walk could
- * not reach past it) are named in `uncomputable.consequences`. The verdict is
+ * not reach past it) are named in `uncomputable.consequences`. Under a pin
+ * this host computes, a key is trusted only through signatures this host
+ * computed (`uncomputable.assumed` is `'data'`); with no such pin the key
+ * statements this host could not check are assumed too
+ * (`'data-and-key-statements'`), and `unverifiableDetail` then claims nothing
+ * about what was found and names the two ways out. The verdict is
  * reserved for a refusal the verifier establishes on this host by its own
  * known-answer test, so a check under a key of a type this build cannot
  * compute, which the export alone asserts, keeps the result `'failed'`. On a

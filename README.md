@@ -516,11 +516,20 @@ Read `result.verdict` (`'trusted'`, `'unanchored'`, `'unverifiable'` or
 the verifier supports (an Ed25519 signature on a host whose OpenSSL FIPS
 provider is active, or an ML-DSA one on a Node.js build without ML-DSA), and
 the export would be valid if the checks this host refused had verified.
-Nothing was found wrong and nothing was verified; `valid` is false and every
-failure is still listed, including findings that follow from those checks
+Nothing was verified; `valid` is false and every failure is still listed,
+including findings that follow from those checks
 (under the Ed25519 pin of a Server that moved to ES384, the closures and
 entries the walk could not reach past it), whose codes
-`result.uncomputable.consequences` names. The verdict is reserved for a
+`result.uncomputable.consequences` names. Under a pin this host computes, a
+key is trusted only through signatures this host computed, so entries
+re-signed under another key with a forged succession read `'failed'`
+(`result.uncomputable.assumed` is `'data'`). With no such pin (none, or only
+one of an algorithm this host refused) the key statements this host could not
+check are assumed too (`'data-and-key-statements'`), the result reads the same
+for a forgery, and `unverifiableDetail` says only that nothing was verified
+and names the two ways out: pin the Server's current key of an algorithm this
+host computes, or verify on a host that computes the algorithm. The verdict is
+reserved for a
 refusal the verifier establishes on this host by its own known-answer test,
 which nothing in the export can change, so on a host that computes every
 algorithm the verifier supports no export reads `'unverifiable'`. A check
