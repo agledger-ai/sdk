@@ -787,12 +787,15 @@ for (const e of result.attestations.entries) console.log(e.body, e.detail); // '
 
 `verifyBulkExport` verifies a walk of `GET /v1/audit-vault/export`, and
 `verifySchemaChainExport` one of `GET /v1/audit-vault/schema-chain/export`:
-every page, from the first to the one whose `nextCursor` is null, in the order
-the walk served them. `compliance.exportAuditVaultPages()` and
+the pages of one query, the last with a null `nextCursor`, in any order: the
+functions put them in walk order. `compliance.exportAuditVaultPages()` and
 `compliance.exportSchemaChainPages()` yield those pages whole, each with the
 keys and key statements its entries verify under (`exportAuditVaultAll()`
 yields entries alone, which verify against nothing). A held-back page is
-yielded too, and its cursor resent after `retryAfterSeconds`. Both exports,
+yielded too, and its cursor resent after `retryAfterSeconds` (1 to 300; the
+walk waits the whole value, and a held-back page's `heldBy` names the database
+session holding it back: a `pg_dump`, or a session left idle in a
+transaction). Both exports,
 and the checkpoint listing below, take an org admin key (an agent key gets 403
 `WRONG_STRUCTURAL_ROLE`); a platform key's bulk walk also holds the
 platform-ops chain.
@@ -813,7 +816,7 @@ if (result.verdict === null) {
   console.log('The walk holds no entries: nothing was verified.');
 } else {
   console.log(result.verdict, `${result.verifiedEntries}/${result.totalEntries} entries`);
-  if (!result.walk.complete) console.warn('Not established as complete:', result.walk.incomplete);
+  if (!result.walk.endsAtNullCursor) console.warn('Not established as complete:', result.walk.incomplete);
   for (const chain of result.chains) {
     if (chain.result.verdict !== 'trusted') {
       console.warn(chain.chainKey, chain.extent, chain.result.verdict, chain.sliceReason ?? chain.result.brokenAt?.code);
@@ -830,9 +833,16 @@ to the end of the walk, `'slice'` when it does not (a `from` filter, any `to`
 bound, a filter the pages do not establish, or a walk that stops early), with
 `sliceReason`. A slice's entries and
 links are verified, and it reads `'unanchored'` at best. `result.walk` says
-whether the walk is established as complete, and `walk.incomplete` why not (a
-last page with a `nextCursor`, a held-back last page, or a cursor that does not
-follow the page before it). `result.verdict` is the worst chain's, `'failed'`
+whether the pages end at a null `nextCursor` and hold together up to it
+(`walk.endsAtNullCursor`), and `walk.incomplete` why not (a last page with a
+`nextCursor`, a held-back last page, or a cursor that does not follow the page
+before it). `walk.order` gives the index of each page as given. A walk that
+does not end at a null `nextCursor` reads `'unanchored'` at best
+(`result.capped`, reason `walk_not_read_to_end`). Each page from Server 4.0.0
+states the cursor it was requested with (`exportMetadata.cursor`: null on the
+first page, and page N's `nextCursor` on page N+1), and pages that all state it
+are ordered by it, so a missing or misplaced page file shows; pages that state
+none are ordered by what they hold, and `walk.notes` says so. `result.verdict` is the worst chain's, `'failed'`
 on any finding on the pages themselves (`result.findings`), and `null` when the
 walk holds no entries, since nothing was verified.
 
@@ -847,7 +857,7 @@ one is read at its own. A batched entry on a page nothing dates fails
 `result.readTime.source` says which source dated the walk (`'pages'`,
 `'option'` or `'mixed'`), and `readTime.chains` each chain. Each page's NDJSON
 text (`?format=ndjson`) is accepted in place of the parsed page; its metadata
-line carries `exportDate` and `hasMore`.
+line carries `exportDate`, `hasMore`, `cursor` and `acknowledgedRewinds`.
 `result.serverStatement` is what the pages stated about themselves, unsigned and
 no part of the verdict.
 
@@ -866,7 +876,7 @@ for await (const page of client.compliance.exportSchemaChainPages()) schemaPages
 const schemaResult = verifySchemaChainExport(schemaPages, {
   trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
 });
-console.log(schemaResult.verdict, schemaResult.orgId, schemaResult.checkpointKey, schemaResult.walk.complete);
+console.log(schemaResult.verdict, schemaResult.orgId, schemaResult.checkpointKey, schemaResult.walk.endsAtNullCursor);
 ```
 
 Each chain is verified through the last position the walk holds of it, and
@@ -911,6 +921,33 @@ held reads `chain_held_in_part`, and one of a chain the walk does not hold
 `chain_not_held`. The acknowledgements of lost history come from the
 platform-ops chain when the walk holds it whole (a walk under a platform key).
 `result.anchors` gives every verdict with its `chainKey`.
+
+A bulk page carries the acknowledgements of lost history that name a chain on
+it (`exportMetadata.acknowledgedRewinds`, served to every caller), so an org
+admin's walk accounts for a cut an operator acknowledged without holding the
+platform-ops chain. The walk reads them itself and counts each once, beside
+any given as `acknowledgements` (record exports, pages of a platform-key
+walk, or `acknowledgedRewinds` items; `result.suppliedAcknowledgements`
+reports them).
+
+A listed checkpoint or anchor document of a chain the walk holds no entry of,
+inside the walk's query and signed before the read time, fails
+`CHECKPOINT_ROW_MISSING` or `ANCHOR_CHAIN_CUT`; one the pages cannot place
+inside or outside the query leaves `result.chainSet.state` `'undecided'` and
+the verdict `'unanchored'` at best (`capped`, reason `chain_set_undecided`).
+The same holds for an anchor or checkpoint above the last entry held when the
+read time is the pages' own, which is unsigned: pass `exportDate` (the instant
+you read the export, RFC 3339) to judge it. A read time the pages state that
+is earlier than an entry or checkpoint they hold fails
+`EXPORT_READ_TIME_INVALID`, and an `exportDate` that is earlier throws a
+`TypeError` naming the entry. `verifyExport` takes `exportDate` and
+`acknowledgements` as well. `capVerdict`, `walkOrder` and `hostRefusalCause`
+are exported from `@agledger/sdk/verify`.
+
+A schema-chain row's payload is held to its signed statement: a key neither
+signed nor written unsigned by the Server fails `CHAIN_PAYLOAD_BINDING_MISMATCH`,
+and the unsigned ones are listed in `unsignedProjectionFields` as
+`payload.<key>`.
 
 `complianceRecords` and, on a bulk walk, `expectedEntryCount` are a record
 export's: a walk throws `TypeError` on them, as on any option it does not read.

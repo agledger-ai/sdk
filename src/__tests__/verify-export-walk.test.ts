@@ -17,6 +17,8 @@ import {
   type VerifySchemaChainExportOptions,
   type VerifySchemaChainExportResult,
   type BulkWalkQuery,
+  type VerdictCap,
+  type VerdictCapReason,
   type ChainHeldTo,
   type WalkAnchorsReport,
 } from '../verify/verify-export.js';
@@ -65,7 +67,7 @@ describe('compliance.exportAuditVaultPages() into verifyBulkExport', () => {
     expect(requests().every((u) => u.searchParams.get('from') === '2026-12-01T00:00:00Z')).toBe(true);
 
     const result = verifyBulkExport(pages, { trustAnchors: [PIN] });
-    expect(result).toMatchObject({ kind: 'bulk', verdict: 'trusted', valid: true, totalEntries: 69, verifiedEntries: 69, walk: { pages: 8, complete: true } });
+    expect(result).toMatchObject({ kind: 'bulk', verdict: 'trusted', valid: true, totalEntries: 69, verifiedEntries: 69, walk: { pages: 8, endsAtNullCursor: true } });
     expect(result.chains).toHaveLength(26);
     expect(result.chains.every((c) => c.extent === 'whole' && c.result.verdict === 'trusted')).toBe(true);
     expectTypeOf(result).toEqualTypeOf<VerifyBulkExportResult>();
@@ -74,14 +76,23 @@ describe('compliance.exportAuditVaultPages() into verifyBulkExport', () => {
 
   it('holds each page to the one before it, and reads a walk stopped early by maxPages as incomplete, its chains held in part', async () => {
     const served = pagesOf<AuditVaultExportPage>('bulk-json');
+    // Pages handed over in any order are put in walk order by the library.
     const shuffled = verifyBulkExport(served.toReversed(), { trustAnchors: [PIN] });
-    expect(shuffled.verdict).not.toBe('trusted');
-    expect(shuffled.walk.complete).toBe(false);
+    expect(shuffled.verdict).toBe('trusted');
+    expect(shuffled.walk).toMatchObject({ endsAtNullCursor: true, order: served.map((_, i) => served.length - 1 - i) });
+    expect(core.walkOrder(served.toReversed(), 'bulk')).toEqual(shuffled.walk.order);
+    // A Server that states each page's cursor lets a missing middle page show.
+    const stated = served.map((p, i) => ({ ...p, exportMetadata: { ...p.exportMetadata, cursor: i === 0 ? null : served[i - 1]!.nextCursor } }));
+    expect(verifyBulkExport(stated.toReversed(), { trustAnchors: [PIN] })).toMatchObject({ verdict: 'trusted', walk: { endsAtNullCursor: true } });
+    const missing = verifyBulkExport(stated.filter((_, i) => i !== 3), { trustAnchors: [PIN] });
+    expect(missing.verdict).toBe('unanchored');
+    expect(missing.walk.endsAtNullCursor).toBe(false);
+    expect(missing.capped.map((c) => c.reason)).toContain('walk_not_read_to_end');
     const { client } = clientServing(served);
     const first = await collect(client.compliance.exportAuditVaultPages(undefined, { maxPages: 1 }));
     expect(first).toHaveLength(1);
     const result = verifyBulkExport(first, { trustAnchors: [PIN] });
-    expect(result).toMatchObject({ verdict: 'unanchored', valid: true, walk: { complete: false } });
+    expect(result).toMatchObject({ verdict: 'unanchored', valid: true, walk: { endsAtNullCursor: false } });
     expect(result.walk.incomplete[0]).toMatch(/^The last page has a nextCursor/);
     expect(result.chains.every((c) => c.extent === 'slice')).toBe(true);
   });
@@ -94,7 +105,7 @@ describe('compliance.exportAuditVaultPages() into verifyBulkExport', () => {
     expect(pages).toHaveLength(9);
     expect(pages[3]!.heldBack).toBe(true);
     expect(requests()[4]!.searchParams.get('cursor')).toBe(held.nextCursor);
-    expect(verifyBulkExport(pages, { trustAnchors: [PIN] })).toMatchObject({ verdict: 'trusted', walk: { complete: true } });
+    expect(verifyBulkExport(pages, { trustAnchors: [PIN] })).toMatchObject({ verdict: 'trusted', walk: { endsAtNullCursor: true } });
   });
 
   it('fails an edited entry, naming its chain and position, and a key that differs between pages', () => {
@@ -181,7 +192,7 @@ describe('audit.vaultCheckpoints.listPages() into verifyBulkExport({ checkpoints
       anchorDocuments: [{ source: 'cut.json', document: json(FX_ANCHOR) }],
     });
     expect(result.anchors).toMatchObject({ judgedThroughIat: 1796405159, judgedThroughSource: 'exportDate', counts: { notComparable: 1 } });
-    expect(result.anchors.verdicts[0]).toMatchObject({ chainKey: '611beb82-9c8f-4d75-9288-444f15ff73a3', reason: 'chain_not_held' });
+    expect(result.anchors.verdicts[0]).toMatchObject({ chainKey: '611beb82-9c8f-4d75-9288-444f15ff73a3', reason: 'key_unknown' });
     expectTypeOf(result.anchors).toEqualTypeOf<WalkAnchorsReport>();
   });
 });
@@ -218,6 +229,7 @@ describe('verifyExport: anchorDocuments, complianceRecords, coverage and acknowl
     const key = anchorObjectKeyOfPath(path);
     return { source: path, document: json(join(FX, path)), ...(key !== undefined ? { objectKey: key } : {}) };
   };
+  const READ_AT = '2026-12-03T08:11:44.366Z';
   const BUCKET = 'anchors/bucket/vault-anchors/default/611beb82-9c8f-4d75-9288-444f15ff73a3/2.json';
 
   it('agrees with an anchor from the bucket, its key read from its path, and holds the coverage fields', () => {
@@ -234,11 +246,30 @@ describe('verifyExport: anchorDocuments, complianceRecords, coverage and acknowl
   it('fails ANCHOR_CHAIN_CUT on an anchor above the last entry, unless a verified acknowledgement accounts for it', () => {
     const cut = verifyExport(exportAt('anchors/export.json'), { trustAnchors: [MLDSA_PIN], anchorDocuments: [anchor('anchors/cut.json')] });
     expect(cut).toMatchObject({ verdict: 'failed', brokenAt: { code: 'ANCHOR_CHAIN_CUT', position: 5 } });
-    const acked = verifyExport(exportAt('anchors/export-acknowledged.json'), { trustAnchors: [MLDSA_PIN], anchorDocuments: [anchor('anchors/cut.json'), anchor('anchors/late.json')] });
+    const ackedAt = (exportDate?: string) =>
+      verifyExport(exportAt('anchors/export-acknowledged.json'), {
+        trustAnchors: [MLDSA_PIN],
+        anchorDocuments: [anchor('anchors/cut.json'), anchor('anchors/late.json')],
+        ...(exportDate !== undefined ? { exportDate } : {}),
+      });
+    // Without the caller's read time the export's own unsigned time cannot set an anchor aside.
+    expect(ackedAt().verdict).toBe('unanchored');
+    expect(ackedAt().capped.map((c) => c.reason)).toEqual(['read_time_not_given']);
+    const acked = ackedAt(READ_AT);
     expect(acked.verdict).toBe('trusted');
     expect(acked.acknowledgedRewinds).toMatchObject({ present: 1, verified: 1 });
     expect(acked.anchors.counts).toEqual({ agree: 0, disagree: 0, accounted: 1, notComparable: 1 });
     expect(acked.anchors.verdicts.find((v) => v.kind === 'not_comparable')).toMatchObject({ reason: 'signed_after_read' });
+  });
+
+  it('takes the caller\'s read time and the acknowledgements option through to verify-core, and refuses a read time earlier than a signed one', () => {
+    const exp = exportAt('anchors/export.json');
+    expect(() => verifyExport(exp, { trustAnchors: [MLDSA_PIN], exportDate: '2020-01-01T00:00:00Z' })).toThrow(/is earlier than the entry at position 1/);
+    const result = verifyExport(exportAt('anchors/export-acknowledged.json'), { trustAnchors: [MLDSA_PIN], exportDate: READ_AT, acknowledgements: [] });
+    expect(result.capped).toEqual([]);
+    expect(result.suppliedAcknowledgements).toMatchObject({ present: 0 });
+    expectTypeOf(result.capped).toEqualTypeOf<VerdictCap[]>();
+    expectTypeOf<VerdictCapReason>().toEqualTypeOf<VerdictCap['reason']>();
   });
 
   it('holds a compliance record\'s body, as compliance.getRecord() returns it, to the contentHash its entry signs', () => {

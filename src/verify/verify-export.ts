@@ -39,6 +39,8 @@ export {
   anchorObjectKeyOfPath,
   auditVaultExportKind,
   belowFloorNotice,
+  capVerdict,
+  hostRefusalCause,
   orgReadDocumentKind,
   pinPredatesDetail,
   readComplianceRecords,
@@ -46,6 +48,7 @@ export {
   schemaCheckpointKey,
   uncomputableNote,
   unverifiableDetail,
+  walkOrder,
 } from '@agledger/verify-core';
 export type { RuntimeBelowFloor } from '@agledger/verify-core';
 import type {
@@ -95,6 +98,7 @@ export type {
   AnchorDisagreementCode,
   AnchorNotComparableReason,
   AcknowledgementReport,
+  AcknowledgementSource,
   AcknowledgementVerdict,
   ExportAnchorsReport,
   CheckpointCoverageReport,
@@ -113,7 +117,11 @@ export type {
   SchemaChainExportPage,
   ExportPageRow,
   ExportPageMetadata,
+  BulkWalkChainSet,
   BulkWalkQuery,
+  ReadTimeSource,
+  VerdictCap,
+  VerdictCapReason,
   ChainHeldTo,
   ListedCheckpointOutcome,
   VaultCheckpointsPage,
@@ -239,7 +247,7 @@ export type VerifySchemaChainExportOptions = Omit<CoreVerifySchemaChainExportOpt
  * for await (const page of client.audit.vaultCheckpoints.listPages()) checkpoints.push(page);
  * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!], checkpoints });
  * if (result.verdict === null) console.log('The walk holds no entries: nothing was verified.');
- * else if (!result.walk.complete) console.warn('Not a whole walk:', result.walk.incomplete.join(' '));
+ * else if (!result.walk.endsAtNullCursor) console.warn('Not a whole walk:', result.walk.incomplete.join(' '));
  * for (const c of result.chains.filter((c) => c.result.verdict !== 'trusted')) {
  *   console.warn(c.chainKey, c.extent, c.heldTo.by, c.result.verdict, c.sliceReason ?? c.result.brokenAt?.code);
  * }
@@ -278,7 +286,7 @@ export function verifyBulkExport(
  * const pages = [];
  * for await (const page of client.compliance.exportSchemaChainPages({ orgId })) pages.push(page);
  * const result = verifySchemaChainExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
- * console.log(result.verdict, result.orgId, result.walk.complete);
+ * console.log(result.verdict, result.orgId, result.walk.endsAtNullCursor);
  * ```
  */
 export function verifySchemaChainExport(

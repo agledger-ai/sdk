@@ -554,6 +554,8 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
       'anchorObjectKeyOfPath',
       'auditVaultExportKind',
       'belowFloorNotice',
+      'capVerdict',
+      'hostRefusalCause',
       'orgReadDocumentKind',
       'pinPredatesDetail',
       'readComplianceRecords',
@@ -567,6 +569,7 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
       'verifyOrgReadLog',
       'verifyOrgReadProof',
       'verifySchemaChainExport',
+      'walkOrder',
     ]);
     expect(subpath.NODE_FLOOR).toBe(core.NODE_FLOOR);
     expect(subpath.runtimeBelowFloor).toBe(core.runtimeBelowFloor);
@@ -576,6 +579,9 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
     expect(subpath.pinPredatesDetail).toBe(core.pinPredatesDetail);
     expect(subpath.unverifiableDetail).toBe(core.unverifiableDetail);
     expect(subpath.uncomputableNote).toBe(core.uncomputableNote);
+    expect(subpath.capVerdict).toBe(core.capVerdict);
+    expect(subpath.hostRefusalCause).toBe(core.hostRefusalCause);
+    expect(subpath.walkOrder).toBe(core.walkOrder);
   });
 });
 

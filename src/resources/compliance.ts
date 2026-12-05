@@ -147,7 +147,7 @@ export class ComplianceResource {
    * const pages = [];
    * for await (const page of client.compliance.exportAuditVaultPages({ from: '2026-12-01T00:00:00Z' })) pages.push(page);
    * const result = verifyBulkExport(pages, { trustAnchors: [process.env.AGLEDGER_VAULT_KEY_PIN!] });
-   * console.log(result.verdict, result.walk.complete, result.chains.length);
+   * console.log(result.verdict, result.walk.endsAtNullCursor, result.chains.length);
    * ```
    */
   exportAuditVaultPages(
