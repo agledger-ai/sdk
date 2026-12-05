@@ -469,7 +469,8 @@ export function verifyOrgReadLog(
  * this build supports (Ed25519 on a host whose OpenSSL FIPS provider is
  * active, ML-DSA on a Node.js build without it), verified is
  * `'unverifiable'`, with `valid` false and every failure still listed:
- * nothing was verified. Findings that follow from
+ * the signatures this host refused were not verified, so this is not a verified
+ * result. Findings that follow from
  * those checks (under an Ed25519 pin, the closures and entries the walk could
  * not reach past it) are named in `uncomputable.consequences`. Under a pin
  * this host computes, a key is trusted only through signatures this host

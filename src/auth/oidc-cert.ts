@@ -55,7 +55,7 @@ export interface OidcCertCredentialOptions {
   refreshFraction?: number;
   /**
    * The algorithm of the key pair the cert binds. Default `ES384` (ECDSA
-   * P-384): every Server verifies it, a FIPS-mode Server included, and its
+   * P-384): every Server from 4.0.0 verifies it, a FIPS-mode Server included, and its
    * request signature is 128 characters.
    *
    * `ML-DSA-87` and `ML-DSA-65` are the post-quantum choices. Before picking
@@ -281,7 +281,7 @@ function generateAgentKeyPair(algorithm: AgentKeyAlgorithm): { publicKey: KeyObj
     return generateKeyPairSync(algorithm === 'ML-DSA-87' ? 'ml-dsa-87' : 'ml-dsa-65');
   } catch (err) {
     throw new ConfigurationError(
-      `This runtime cannot generate an ${algorithm} key (${err instanceof Error ? err.message : String(err)}). Use keyAlgorithm: 'ES384', which every runtime and every Server supports.`,
+      `This runtime cannot generate an ${algorithm} key (${err instanceof Error ? err.message : String(err)}). Use keyAlgorithm: 'ES384', which every runtime and every Server from 4.0.0 supports.`,
     );
   }
 }

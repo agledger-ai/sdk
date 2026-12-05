@@ -2,7 +2,7 @@
 
 The official TypeScript SDK for [AGLedger](https://agledger.ai): change control for AI agents. Agent memory, approvals, audit trail, and notifications: one API, one signed ledger, self-hosted.
 
-Requires an AGLedger Server 2.0 or later. For a 1.x Server, use `npm i @agledger/sdk@1.12.0`, the last release that supports it.
+API-key use works against an AGLedger Server 2.0 or later; OIDC cert exchange needs a Server 4.0.0 or later (against an older Server, keep the previous major release for cert exchange). For a 1.x Server, use `npm i @agledger/sdk@1.12.0`, the last release that supports it.
 
 One runtime dependency, used only by opt-in entry points: `@agledger/verify-core` (offline chain verification in `@agledger/sdk/verify`, and the signature primitives behind `@agledger/sdk/webhooks`). The core client uses `fetch` and `node:crypto`, nothing else. TypeScript strict. Requires Node.js 24.6.0 or later, the first release that computes ML-DSA, the Server's default signing algorithm.
 
@@ -266,7 +266,7 @@ reusable either way.
 | `client.references` | Cross-system reference lookups (Record + agent surfaces) |
 | `client.verificationKeys` | Public signing-key set for offline audit verification |
 
-Needs AGLedger Server 4.0.0: `records.decline` and `performerResponse`, `scitt.listCheckpoints` and `getConsistencyProof`, `schemas.disableVersion` and `enableVersion`, `compliance.exportSchemaChain`, the ephemeral-cert and issuer methods on `client.admin`, and the federation pause, resume, resend, DLQ-entry, legs and peer-records methods. A 4.0.0 Server can hold back a page of the bulk audit export; `exportAuditVaultAll` waits it out.
+Needs AGLedger Server 4.0.0: OIDC cert exchange (`oidcCertCredential`), `records.decline` and `performerResponse`, `scitt.listCheckpoints` and `getConsistencyProof`, `schemas.disableVersion` and `enableVersion`, `compliance.exportSchemaChain`, the ephemeral-cert and issuer methods on `client.admin`, and the federation pause, resume, resend, DLQ-entry, legs and peer-records methods. A 4.0.0 Server can hold back a page of the bulk audit export; `exportAuditVaultAll` waits it out.
 
 ## Types
 
@@ -518,7 +518,7 @@ Read `result.verdict` (`'trusted'`, `'unanchored'`, `'unverifiable'` or
 the verifier supports (an Ed25519 signature on a host whose OpenSSL FIPS
 provider is active, or an ML-DSA one on a Node.js build without ML-DSA), and
 the export would be valid if the checks this host refused had verified.
-Nothing was verified; `valid` is false and every failure is still listed,
+The signatures this host refused were not verified, so this is not a verified result; `valid` is false and every failure is still listed,
 including findings that follow from those checks
 (under the Ed25519 pin of a Server that moved to ES384, the closures and
 entries the walk could not reach past it), whose codes
@@ -531,8 +531,8 @@ its Ed25519 history through its own half (`'unverifiable'`,
 another key with a forged succession read `'failed'`. With no such pin (none, or only
 one of an algorithm this host refused) the key statements this host could not
 check are assumed too (`'data-and-key-statements'`), the result reads the same
-for a forgery, and `unverifiableDetail` says only that nothing was verified
-and names the two ways out: pin the Server's current key of an algorithm this
+for a forgery, and `unverifiableDetail` says only that the signatures this host
+refused were not verified, and names the two ways out: pin the Server's current key of an algorithm this
 host computes, or verify on a host that computes the algorithm. The verdict is
 reserved for a
 refusal the verifier establishes on this host by its own known-answer test,
