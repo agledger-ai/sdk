@@ -619,7 +619,9 @@ statements the export carries from it:
   seal covers leaves its entries valid but unsealed, the verdict
   `'unanchored'`, and `historySeal.unsealedKeys` says what seals it: retire the
   key on the Server and export again. Pin the newest ML-DSA vault key: from it
-  the walk reaches every key before it;
+  the walk reaches every key before it, unless a key was retired with `force`,
+  which voids every edge out of that key: then pin the key it retired as
+  well, once you have confirmed it with the Server's operator;
 - a pin taken while the Server signed with Ed25519, ES256 or ES384 does not
   reach the ML-DSA key it handed over to, so that key, what it signed and the
   retirement it signed for the old key fail from the old pin alone. When the

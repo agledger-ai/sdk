@@ -421,7 +421,8 @@ export function verifyOrgReadLog(
  * one Merkle leaf per chain, each that chain's tip at the retirement. An
  * export carries every seal in `exportMetadata.historySeals`, each with this
  * record chain's inclusion proof. When `trustAnchors` reach an ML-DSA key (pin
- * the newest one: the walk reaches every key before it), every entry a
+ * the newest one: the walk reaches every key before it, unless a key was
+ * retired with `force`; then pin the key it retired as well), every entry a
  * classical key signed is held to the seal covering that key: at or below the
  * sealed position (`HISTORY_SEAL_EXCEEDED`), with the entry at that position
  * the one the seal names and the seal verifying under an anchored ML-DSA key
