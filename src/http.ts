@@ -115,7 +115,7 @@ const MAX_RETRY_AFTER = MAX_BACKOFF;
 /**
  * A walk waits out a held-back page (`heldBack: true`) and resends its cursor.
  * It gives the caller the cursor to resume from instead when the Server asks for
- * more than this many seconds, or after this many held-back pages in a row.
+ * more than this many seconds, or when this many held-back pages arrive in a row (the 20th raises).
  */
 const HELD_BACK_MAX_WAIT_SECONDS = 300;
 const HELD_BACK_MAX_PAGES = 20;
@@ -649,7 +649,7 @@ export class HttpClient {
             : HELD_BACK_DEFAULT_WAIT_SECONDS;
         yield raw as P;
         itemsRead += page.data.length;
-        if (wait > HELD_BACK_MAX_WAIT_SECONDS || heldBackPages > HELD_BACK_MAX_PAGES) {
+        if (wait > HELD_BACK_MAX_WAIT_SECONDS || heldBackPages >= HELD_BACK_MAX_PAGES) {
           const heldBy = envelope.heldBy && typeof envelope.heldBy === 'object' ? (envelope.heldBy as HeldBy) : null;
           throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsRead, heldBy);
         }

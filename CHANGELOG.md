@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+
+- A walk of the bulk audit export raises `StreamHeldBackError` when the 20th held-back page in a row arrives (it raised on the 21st), matching what its documentation says.
+
 ## [4.0.0] - 2026-12-05
 
 Built for AGLedger Server 4.0.0, as tagged. The routes and fields new in this release need a 4.0.0 Server; API-key use works against a Server 2.0 or later, as before; OIDC cert exchange needs a Server 4.0.0 or later (against an older Server, keep the previous major release for cert exchange).

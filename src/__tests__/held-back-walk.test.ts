@@ -90,16 +90,28 @@ describe('a walk of the bulk audit export on a held-back stream', () => {
         ...Array.from({ length: n }, () => held('c1', 1)),
         ...(withClear ? [clear([{ n: 1 }], null, false)] : []),
       ]);
-    const ok = run(20, true);
+    const ok = run(19, true);
     expect(await collect(ok.client.compliance.exportAuditVaultAll())).toEqual([{ n: 1 }]);
-    expect(ok.waits).toHaveLength(20);
+    expect(ok.waits).toHaveLength(19);
 
-    const stuck = run(21, false);
+    const stuck = run(20, false);
     await expect(collect(stuck.client.compliance.exportAuditVaultAll())).rejects.toMatchObject({
       name: 'StreamHeldBackError',
       cursor: 'c1',
-      heldBackPages: 21,
+      heldBackPages: 20,
     });
+  });
+
+  it('a Server that holds back forever is asked exactly 20 times', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => held('c1', 1), headers: new Headers() }));
+    const client = new AgledgerClient({
+      apiKey: 'agl_adm_test',
+      baseUrl: 'https://agledger.test',
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    });
+    (client as unknown as { http: { sleep: () => Promise<void> } }).http.sleep = async () => {};
+    await expect(collect(client.compliance.exportAuditVaultAll())).rejects.toMatchObject({ name: 'StreamHeldBackError', heldBackPages: 20 });
+    expect(fetch).toHaveBeenCalledTimes(20);
   });
 
   it('a held-back page does not count against maxPages', async () => {
