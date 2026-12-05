@@ -50,7 +50,7 @@ describe('agent drift replaces agent reputation', () => {
     >();
     expectTypeOf<AgentDrift['byType'][number]['type']>().toEqualTypeOf<string>();
     // @ts-expect-error there is no composite score anywhere on the surface
-    expectTypeOf<AgentDrift['compositeScore']>();
+    expectTypeOf<AgentDrift['compositeScore']>().toBeUnknown();
   });
 
   it('takes window and type per agent; window, limit and cursor for the fleet', () => {
@@ -134,7 +134,7 @@ describe('operator surfaces', () => {
     expectTypeOf<ProvisioningStatus['configured']>().toEqualTypeOf<boolean>();
     expectTypeOf<ProvisioningStatus['pruneSuppressed']>().toEqualTypeOf<boolean | undefined>();
     // @ts-expect-error the old `loaded` flag never existed on the wire
-    expectTypeOf<ProvisioningStatus['loaded']>();
+    expectTypeOf<ProvisioningStatus['loaded']>().toBeUnknown();
     expectTypeOf<AdminResource['reloadProvisioning']>().returns.resolves.toEqualTypeOf<ProvisioningReloadResult>();
     expectTypeOf<NonNullable<NonNullable<ProvisioningReloadResult['apiKeys']>['generated']>[number]['source']>()
       .toEqualTypeOf<'generated' | 'supplied' | undefined>();
