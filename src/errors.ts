@@ -1,4 +1,4 @@
-import type { ApiErrorResponse, NextStep, ValidationErrorDetail } from './types.js';
+import type { ApiErrorResponse, HeldBy, NextStep, ValidationErrorDetail } from './types.js';
 
 /**
  * One entry of the body's `validationErrors` as a `ValidationErrorDetail`.
@@ -643,6 +643,8 @@ export class StreamHeldBackError extends AgledgerError {
   readonly heldBackPages: number;
   /** Items yielded before stopping. */
   readonly itemsYielded: number;
+  /** The database session the last held-back page named as holding the ceiling; null when it named none. */
+  readonly heldBy: HeldBy | null;
 
   constructor(
     path: string,
@@ -650,10 +652,13 @@ export class StreamHeldBackError extends AgledgerError {
     retryAfterSeconds: number,
     heldBackPages: number,
     itemsYielded: number,
+    heldBy: HeldBy | null = null,
   ) {
     super(
       `GET ${path} is held back by a long-running transaction on the Server (retryAfterSeconds ${retryAfterSeconds}, ` +
-        `${heldBackPages} held-back page(s) in a row); the ${itemsYielded} item(s) yielded are complete up to that point. ` +
+        `${heldBackPages} held-back page(s) in a row` +
+        (heldBy ? `, held by pid ${heldBy.pid} ${heldBy.applicationName ?? 'with no application name'}` + (heldBy.state ? ` (${heldBy.state})` : '') : '') +
+        `); the ${itemsYielded} item(s) yielded are complete up to that point. ` +
         (cursor === undefined
           ? 'Run the same walk again later.'
           : `Resume later with the same params and cursor=${cursor}.`),
@@ -664,5 +669,6 @@ export class StreamHeldBackError extends AgledgerError {
     this.retryAfterSeconds = retryAfterSeconds;
     this.heldBackPages = heldBackPages;
     this.itemsYielded = itemsYielded;
+    this.heldBy = heldBy;
   }
 }

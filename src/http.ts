@@ -51,6 +51,7 @@ import type {
   Page,
   AutoPaginateOptions,
   ApiErrorResponse,
+  HeldBy,
   NextStep,
   RecordReadCompletion,
 } from './types.js';
@@ -649,7 +650,8 @@ export class HttpClient {
         yield raw as P;
         itemsRead += page.data.length;
         if (wait > HELD_BACK_MAX_WAIT_SECONDS || heldBackPages > HELD_BACK_MAX_PAGES) {
-          throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsRead);
+          const heldBy = envelope.heldBy && typeof envelope.heldBy === 'object' ? (envelope.heldBy as HeldBy) : null;
+          throw new StreamHeldBackError(path, resume, wait, heldBackPages, itemsRead, heldBy);
         }
         await this.sleep(wait * 1000, options?.signal, options?.idempotencyKey);
         cursor = resume;

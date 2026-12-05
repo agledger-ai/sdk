@@ -3146,6 +3146,15 @@ export interface ComplianceExport {
     recordCount: number;
     queryHash: string;
   };
+  /**
+   * On the create response only: whole seconds by which this export's
+   * visibility ceiling stopped short of the moment it was built, because a
+   * transaction open on the Server database had not committed yet. Also the
+   * `X-AGLedger-Stream-Holdback-Seconds` header. 0 reads right up to the build.
+   */
+  holdbackSeconds?: number;
+  /** On the create response only: the session that held the ceiling back. Null when `holdbackSeconds` is 0. */
+  heldBy?: HeldBy | null;
   /** Suggested next API calls. */
   nextSteps?: NextStep[];
 }
@@ -5088,6 +5097,13 @@ export interface SystemHealth {
   /** The newest database backup. */
   backup?: BackupHealth;
   /**
+   * What holds the visibility ceiling back right now, the oldest transaction
+   * open on the Server database: a `pg_dump`, a session left idle in a
+   * transaction, a `VACUUM`. Informational; it never moves `status`. Null when
+   * the database is down or `pg_stat_activity` could not be read.
+   */
+  visibilityCeiling?: VisibilityCeiling | null;
+  /**
    * `degraded` when the database cannot serve, or when anything is dead-lettered
    * (a dead-letter job queue holding work, or rows in the webhook dead-letter
    * table). Failure counts on live queues deliberately do not move it: those are
@@ -5415,6 +5431,8 @@ export interface SupportBundle {
     status?: 'healthy' | 'degraded' | (string & {});
     degradedReasons?: string[];
     backup?: BackupHealth;
+    /** Same as {@link SystemHealth.visibilityCeiling}. */
+    visibilityCeiling?: VisibilityCeiling | null;
     uptime?: number;
     database?: {
       status?: 'healthy' | 'degraded' | 'outage' | (string & {});
@@ -6947,6 +6965,8 @@ export interface VaultScanGlobalChains {
    * this host, not findings, and not in `brokenChains`.
    */
   uncheckedChains?: VaultScanUncheckedChain[];
+  /** True when `unsupportedAlgorithm` counts more chains than `uncheckedChains` lists (the first 100). */
+  uncheckedChainsTruncated?: boolean;
   /** Capped at 100 entries; `brokenChainsTruncated === true` means more broke. Every entry is a break. */
   brokenChains: VaultScanBrokenChain[];
   brokenChainsTruncated: boolean;
@@ -7108,6 +7128,8 @@ export interface VaultScanResult {
    * audit export or a vault dump.
    */
   uncheckedRecords?: VaultScanUncheckedRecord[];
+  /** True when `unsupportedAlgorithm` counts more record chains than `uncheckedRecords` lists (the first 100). */
+  uncheckedRecordsTruncated?: boolean;
   /**
    * Record chains whose only findings are entries a `VAULT_DISTRUSTED_KEYS`
    * key signed before a key this Server trusts retired it
@@ -8437,6 +8459,51 @@ export interface AuditVaultExportEntry {
 }
 
 /** `exportMetadata` of `compliance.exportAuditVault()`: the keys the page's entries verify under. */
+/**
+ * The database session whose open transaction holds the Server's visibility
+ * ceiling back, as `pg_stat_activity` reports it. A `pg_dump` names itself in
+ * `applicationName`; a session left open reads `state: 'idle in transaction'`.
+ * `pid` is what an operator hands to `pg_terminate_backend` once the session
+ * is judged abandoned.
+ */
+export interface HeldBy {
+  pid: number;
+  /** `application_name` as the session set it; null when it set none. */
+  applicationName: string | null;
+  /** `active`, `idle in transaction`, `idle in transaction (aborted)` or another `pg_stat_activity.state` value. */
+  state: string | null;
+  /** `client backend` for a session, one running `VACUUM` or a dump included. Never `autovacuum worker`. */
+  backendType: string | null;
+}
+
+/** The visibility ceiling right now (`SystemHealth.visibilityCeiling`). Informational; never a degraded reason. */
+export interface VisibilityCeiling {
+  /** Whole seconds the ceiling stops short of now: the age of the oldest open transaction. 0 when nothing is in flight. */
+  holdbackSeconds: number;
+  /** The session holding the ceiling back; null when `holdbackSeconds` is 0. */
+  heldBy: HeldBy | null;
+}
+
+/**
+ * A `RESTORE_EPOCH` entry on the platform-ops chain in which an operator
+ * acknowledged that anchored history was lost, as a bulk audit export page
+ * carries it in `exportMetadata.acknowledgedRewinds`. Anchors of chain
+ * `recordId` at positions in `(lo, hi]` differ from the exported chain by
+ * declaration, not by tampering. Unlike the per-record export's ranges, these
+ * carry `recordId`.
+ */
+export interface AuditVaultAcknowledgedRewind {
+  entryId: string;
+  /** The entry's position on the platform-ops chain. */
+  chainPosition: number;
+  createdAt: string;
+  signingKeyId: string | null;
+  /** Base64 COSE_Sign1 of the entry; its signed `coveredFindings` hold the ranges. */
+  coseSign1: string;
+  /** The row's copy of the findings naming a chain this page holds. */
+  coveredRanges: Array<{ recordId: string; lo: number; hi: number; finding: string }>;
+}
+
 export interface AuditVaultExportMetadata {
   exportFormatVersion?: string;
   canonicalization?: string;
@@ -8448,6 +8515,19 @@ export interface AuditVaultExportMetadata {
    * with `format: 'ndjson'` the metadata line carries it.
    */
   exportDate?: string;
+  /**
+   * The `cursor` the request sent, verbatim: null on the first page of a walk,
+   * and page N+1's equals page N's `nextCursor`. A set of page files that
+   * starts at a null `cursor`, ends at a null `nextCursor` and links each page
+   * to the next holds every page of the walk. Not signed.
+   */
+  cursor?: string | null;
+  /**
+   * Acknowledged rewinds naming a chain this page holds an entry of, served to
+   * every caller (an org admin's walk never holds the platform-ops chain).
+   * Empty when none names a chain on the page. Bulk audit export only.
+   */
+  acknowledgedRewinds?: AuditVaultAcknowledgedRewind[];
   signingPublicKey?: string | null;
   signingPublicKeys?: Record<string, string>;
   signingKeyWindows?: Record<string, unknown>;
@@ -8483,8 +8563,18 @@ export interface AuditVaultExportPage {
   heldBack: boolean;
   /** Whole seconds by which the page's ceiling stops short of now (0: it runs up to the present). */
   holdbackSeconds: number;
-  /** On a held-back page: seconds to wait before resending `nextCursor`. Null otherwise. */
+  /**
+   * On a held-back page: seconds to wait before resending `nextCursor`, 1 to
+   * 300 (also the `Retry-After` header). Null otherwise. Wait the whole value;
+   * the auto-paginating helpers do.
+   */
   retryAfterSeconds: number | null;
+  /**
+   * On a held-back page: the database session whose open transaction holds the
+   * ceiling, which `holdbackSeconds` is the age of. Null when the page is not
+   * held back or `holdbackSeconds` is 0.
+   */
+  heldBy: HeldBy | null;
   [key: string]: unknown;
 }
 
