@@ -84,7 +84,7 @@
     "node": ">=24.6.0"
   },
   "dependencies": {
-    "@agledger/verify-core": "^3.0.0"
+    "@agledger/verify-core": "^4.0.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.3",
