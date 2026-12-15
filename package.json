@@ -92,7 +92,7 @@
     "@types/node": "^24.0.0",
     "cborg": "7.0.0",
     "http-message-signatures": "1.1.2",
-    "oxlint": "1.96.0",
+    "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "publint": "^0.3.21",
     "typescript": "^7.0.2",
