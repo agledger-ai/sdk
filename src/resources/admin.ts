@@ -137,7 +137,7 @@ export class AdminRecordsResource {
  * Admin sub-resource for vault inspection and signing-key management.
  */
 export class AdminVaultResource {
-  constructor(private readonly http: HttpClient) {
+  constructor(http: HttpClient) {
     this.anchors = {
       // recordId is REQUIRED by the API (declared required in its OpenAPI
       // querystring), not optional. Typing it optional let `anchors.list()`
