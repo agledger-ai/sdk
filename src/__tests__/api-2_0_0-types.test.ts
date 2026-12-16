@@ -269,7 +269,7 @@ describe('admin, auth, health, schemas and events', () => {
     expectTypeOf<StatusComponent['latencyMs']>().toEqualTypeOf<number | null | undefined>();
     expectTypeOf<'chain_rewind_detected'>().toExtend<NonNullable<StatusComponent['reason']>>();
     expectTypeOf<SystemHealth['backgroundMigrations']>().toEqualTypeOf<
-      { pending: number; inProgress: number; completed: number; failed: number } | null
+      { pending: number; inProgress: number; completed: number; failed: number; rejected?: number } | null
     >();
     expectTypeOf<SystemHealth['process']['heapLimitMb']>().toEqualTypeOf<number>();
     expectTypeOf<BulkCreateResult['results'][number]['examplePayload']>().toEqualTypeOf<Record<string, unknown> | undefined>();

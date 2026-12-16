@@ -383,10 +383,14 @@ function isRetryableAuthFailure(err: unknown): boolean {
  * same across attempts, so the resend replays or is told it committed rather
  * than running twice. A 409 with `retryable: false`
  * (`IDEMPOTENT_WRITE_COMMITTED` among them) is never resent.
+ *
+ * A 408 follows the same rule. The Server answers `REQUEST_BODY_TIMEOUT` with
+ * `retryable: true` when the body did not finish arriving, and it ran nothing.
+ * A proxy's own 408 carries no such statement and is not resent.
  */
 function isRetryableStatus(status: number, error: AgledgerApiError): boolean {
   if (status === 429 || status >= 500) return true;
-  return status === 409 && error.retryable === true;
+  return (status === 408 || status === 409) && error.retryable === true;
 }
 
 export class HttpClient {
@@ -940,7 +944,7 @@ export class HttpClient {
         const error = this.mapError(response.status, errorBody.body, response.headers);
         if (errorBody.raw) error.rawBody = errorBody.raw;
 
-        // Retry on 429, 5xx and a 409 the Server marks retryable
+        // Retry on 429, 5xx and a 408 or 409 the Server marks retryable
         if (isRetryableStatus(response.status, error)) {
           lastError = error;
           continue;

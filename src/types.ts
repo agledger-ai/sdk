@@ -5178,16 +5178,20 @@ export interface SystemHealth {
    */
   workerConnections?: number | null;
   /**
-   * Maintenance tasks the Server runs in the background after it starts
-   * (rebuilding a lookup structure, backfilling data), counted by state.
-   * `null` when the counts could not be read.
-   * A non-zero `failed` is why `status` is `degraded` when nothing else is.
+   * The schema work the Server runs in the background after an upgrade, mostly
+   * index builds, counted by state. `pending` and `inProgress` need nothing but
+   * time. `failed` is retried, and `rejected` is not: the stored command is not
+   * one this release ships, so it was not run. Either one above zero degrades
+   * `status`. `null` when the counts could not be read (which also degrades
+   * it), when the database is down, or when this process runs no job queue.
    */
   backgroundMigrations: {
     pending: number;
     inProgress: number;
     completed: number;
     failed: number;
+    /** Absent from a Server 4.0.0 and earlier. */
+    rejected?: number;
   } | null;
   process: {
     /** Resident set size in MB. */

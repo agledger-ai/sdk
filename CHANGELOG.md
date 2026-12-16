@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- `SystemHealth['backgroundMigrations']` reads `rejected`: stored schema commands that are not ones the Server's release ships, so they were not run. A value above zero degrades `status`. Absent from a Server 4.0.0 and earlier.
+
 ### Fixed
 
-- A walk of the bulk audit export raises `StreamHeldBackError` when the 20th held-back page in a row arrives (it raised on the 21st), matching what its documentation says.
+- A 408 the Server marks `retryable: true` (`REQUEST_BODY_TIMEOUT`, the request body did not finish arriving and nothing ran) is resent under the same `Idempotency-Key`, like the 503 earlier Servers answered. A 408 without the flag, such as a proxy's own, is thrown as before.
 
 ## [4.0.0] - 2026-12-05
 
@@ -77,6 +81,10 @@ Built for AGLedger Server 4.0.0, as tagged. The routes and fields new in this re
 - An `oidcCertCredential()` serves one Server. Passed to a client for a second Server, it throws `ConfigurationError` instead of handing that Server the first one's cert, which was refused and re-exchanged on every alternation. The README says to build one credential per process for each Server, since the Server budgets cert exchanges per source address.
 - **`work-context-v1` is the fifth seeded sample Type.** The README's table lists it and `RecordType` suggests it. The README's SCITT example reads the entry id `scitt.entries.register()` returns, and the doc comments on `scitt.keys.list()`, `VerificationKey.coseAlgorithm` and the export's `coseSign1` describe ML-DSA and ES384 keys rather than Ed25519.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
+
+### Fixed
+
+- A walk of the bulk audit export raises `StreamHeldBackError` when the 20th held-back page in a row arrives (it raised on the 21st), matching what its documentation says.
 
 ## [3.2.0] - 2026-11-23
 

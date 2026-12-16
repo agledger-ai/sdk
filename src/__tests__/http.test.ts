@@ -474,6 +474,40 @@ describe('HttpClient', () => {
       expect(result.done).toBe(true);
     });
 
+    describe('a 408', () => {
+      const refused = (body: Record<string, unknown>) => ({
+        ok: false,
+        status: 408,
+        statusText: 'Request Timeout',
+        json: vi.fn().mockResolvedValue(body),
+        text: vi.fn().mockResolvedValue(JSON.stringify(body)),
+        arrayBuffer: vi.fn().mockResolvedValue(new TextEncoder().encode(JSON.stringify(body)).buffer),
+        headers: new Headers({ 'content-type': 'application/json' }),
+      });
+      const clientFor = (fetch: ReturnType<typeof vi.fn>) => {
+        const client = new HttpClient({ apiKey: 'test', baseUrl: TEST_BASE_URL, fetch: fetch as unknown as typeof globalThis.fetch, maxRetries: 1 });
+        (client as unknown as { sleep: (ms: number) => Promise<void> }).sleep = async () => {};
+        return client;
+      };
+
+      it('the Server marks retryable is resent under the same Idempotency-Key', async () => {
+        const fetch = vi.fn()
+          .mockResolvedValueOnce(refused({ error: 'REQUEST_BODY_TIMEOUT', retryable: true, detail: 'The request body did not arrive in full.' }))
+          .mockResolvedValueOnce({ ok: true, status: 200, json: vi.fn().mockResolvedValue({ done: true }), text: vi.fn().mockResolvedValue('{"done":true}'), headers: new Headers() });
+        expect(await clientFor(fetch).post('/v1/records', {})).toEqual({ done: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        const key = fetch.mock.calls[0][1].headers['Idempotency-Key'];
+        expect(key).toBeTruthy();
+        expect(fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe(key);
+      });
+
+      it('with no retryable flag, as a proxy answers, is thrown at once', async () => {
+        const fetch = vi.fn().mockResolvedValue(refused({ message: 'timeout' }));
+        await expect(clientFor(fetch).post('/v1/records', {})).rejects.toMatchObject({ status: 408, retryable: false });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      });
+    });
+
     describe('a 409 the Server marks retryable', () => {
       const conflict = (reason: string, retryable: boolean, headers: Record<string, string> = {}) => {
         const body = {

@@ -229,7 +229,7 @@ reusable either way.
 ## Features
 
 - **Resource-oriented client** with sub-clients (`client.records`, `client.completions`, etc.)
-- **Automatic retries** with exponential backoff + jitter for 429 and 5xx errors, and for a 409 the Server marks retryable (`IDEMPOTENCY_KEY_IN_FLIGHT`, `GATE_PASS_IN_FLIGHT`), honoring `Retry-After` up to 30 seconds (a longer ask throws the error rather than sleeping)
+- **Automatic retries** with exponential backoff + jitter for 429 and 5xx errors, and for a 408 or 409 the Server marks retryable (`REQUEST_BODY_TIMEOUT`, `IDEMPOTENCY_KEY_IN_FLIGHT`, `GATE_PASS_IN_FLIGHT`), honoring `Retry-After` up to 30 seconds (a longer ask throws the error rather than sleeping)
 - **API keys or OIDC workload identity**: `oidcCertCredential` exchanges your IdP's token for a short-lived cert, refreshes it, and signs request bodies
 - **Idempotency keys** auto-generated for all mutating requests, plus per-item `idempotencyKey` on bulk-create for replay-safe high-volume ingest
 - **Auto-pagination** via async iterators
