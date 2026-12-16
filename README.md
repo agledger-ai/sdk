@@ -800,14 +800,17 @@ session holding it back: a `pg_dump`, or a session left idle in a
 transaction). Both exports,
 and the checkpoint listing below, take an org admin key (an agent key gets 403
 `WRONG_STRUCTURAL_ROLE`); a platform key's bulk walk also holds the
-platform-ops chain.
+platform-ops chain. A walk longer than 100 pages throws `PaginationLimitError`
+unless you pass `maxPages`; `limit: 500`, the most the Server accepts, makes the
+pages fewer. `maxPages` is also where the walk stops, and the verifier reads a walk
+it cut short as incomplete.
 
 ```typescript
 import { verifyBulkExport, type VerifyBulkExportResult } from '@agledger/sdk/verify';
 import type { AuditVaultExportPage } from '@agledger/sdk';
 
 const pages: AuditVaultExportPage[] = [];
-for await (const page of client.compliance.exportAuditVaultPages({ from: '2026-12-01T00:00:00Z' })) {
+for await (const page of client.compliance.exportAuditVaultPages({ from: '2026-12-01T00:00:00Z', limit: 500 }, { maxPages: 10_000 })) {
   pages.push(page);
 }
 const result: VerifyBulkExportResult = verifyBulkExport(pages, {
