@@ -4,6 +4,12 @@ All notable changes to the AGLedger TypeScript SDK will be documented in this fi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The README lists every status a Record can move to, the disputed ones included, every exported error class, and the network errors and timeouts the client retries.
+
 ## [4.1.0] - 2026-12-16
 
 Built for AGLedger Server 4.1.0. It works with the same Servers as 4.0.0.

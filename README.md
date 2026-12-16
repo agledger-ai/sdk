@@ -1,6 +1,6 @@
 # @agledger/sdk
 
-The official TypeScript SDK for [AGLedger](https://agledger.ai): change control for AI agents. Agent memory, approvals, audit trail, and notifications: one API, one signed ledger, self-hosted.
+The official TypeScript SDK for [AGLedger](https://agledger.ai): change control for AI agents. Agent memory, approvals, notifications, and audit trail: one API, one signed ledger, self-hosted.
 
 API-key use works against an AGLedger Server 2.0 or later; OIDC cert exchange needs a Server 4.0.0 or later (against an older Server, keep the previous major release for cert exchange). For a 1.x Server, use `npm i @agledger/sdk@1.12.0`, the last release that supports it.
 
@@ -229,11 +229,11 @@ reusable either way.
 ## Features
 
 - **Resource-oriented client** with sub-clients (`client.records`, `client.completions`, etc.)
-- **Automatic retries** with exponential backoff + jitter for 429 and 5xx errors, and for a 408 or 409 the Server marks retryable (`REQUEST_BODY_TIMEOUT`, `IDEMPOTENCY_KEY_IN_FLIGHT`, `GATE_PASS_IN_FLIGHT`), honoring `Retry-After` up to 30 seconds (a longer ask throws the error rather than sleeping)
+- **Automatic retries** with exponential backoff + jitter for 429 and 5xx errors, network errors and timeouts, and for a 408 or 409 the Server marks retryable (`REQUEST_BODY_TIMEOUT`, `IDEMPOTENCY_KEY_IN_FLIGHT`, `GATE_PASS_IN_FLIGHT`), honoring `Retry-After` up to 30 seconds (a longer ask throws the error rather than sleeping)
 - **API keys or OIDC workload identity**: `oidcCertCredential` exchanges your IdP's token for a short-lived cert, refreshes it, and signs request bodies
 - **Idempotency keys** auto-generated for all mutating requests, plus per-item `idempotencyKey` on bulk-create for replay-safe high-volume ingest
 - **Auto-pagination** via async iterators
-- **Webhook signature verification** (separate import to keep browser bundles lean)
+- **Webhook signature verification** (a separate import, `@agledger/sdk/webhooks`)
 - **TypeScript-first** with full type coverage and forward-compatible enums
 - **RFC 9457 problem-details** error surface: `recoveryHint` and `refreshUrl` on 422 INVALID_ACTION steer agents back to the correct corrective endpoint
 - **`client.request()` escape hatch** for unmodeled or new endpoints. Pass method + path + body and get back the API response untouched
@@ -397,7 +397,7 @@ try {
 
 `err.message` is the problem body's `detail`, its one human-readable field. Branch on `err.code` (the body's `error`) or `err.type`, not on the prose.
 
-Error classes: `AuthenticationError`, `PermissionError`, `NotFoundError`, `ConflictError`, `ValidationError`, `UnprocessableError`, `RateLimitError`, `ConnectionError`, `TimeoutError`, and `OidcExchangeError` for a refused OIDC cert exchange.
+Every class extends `AgledgerError`. A response the Server refused is an `AgledgerApiError`: `AuthenticationError`, `PermissionError`, `NotFoundError`, `ConflictError`, `ValidationError`, `UnprocessableError` or `RateLimitError`, or the base class for any other status. The rest are raised by the client: `ConnectionError`, `TimeoutError`, `ConfigurationError`, `PaginationLimitError`, `StreamHeldBackError`, `SignatureVerificationError`, `SignatureAlgorithmUnavailableError`, and `OidcExchangeError` for a refused OIDC cert exchange.
 
 ## Webhook Verification
 
@@ -563,8 +563,8 @@ canonical SCREAMING_SNAKE `FailureCode` (e.g. `CHAIN_HASH_MISMATCH`,
 
 This is a thin wrapper over [`@agledger/verify-core`](https://www.npmjs.com/package/@agledger/verify-core):
 the same body of logic the CLI `verify` command and the MCP `agledger_verify`
-tool run, so a chain that passes here passes identically in all of them. Single
-CBOR dependency (`cborg`); no network.
+tool run, so a chain that passes here passes identically in all of them. It makes
+no network calls.
 
 ### Anchoring keys
 
@@ -1078,15 +1078,19 @@ const checkpoints = await admin.audit.vaultCheckpoints.list({ recordId });
 
 ## Record Lifecycle
 
-```
-CREATED ──> ACTIVE ──> PROCESSING ──> FULFILLED
-  │           │           │
-  v           v           v
-PROPOSED   EXPIRED    FAILED ──> REMEDIATED
-  │        CANCELLED     │
-  v                      v
-REJECTED            REVISION_REQUESTED ──> PROCESSING (resubmit)
-```
+| Status | Can move to |
+|---|---|
+| `CREATED` | `ACTIVE`, `PROPOSED`, `CANCELLED`, `EXPIRED` |
+| `PROPOSED` | `CREATED` (the performer accepted), `REJECTED`, `CANCELLED`, `EXPIRED` |
+| `ACTIVE` | `PROCESSING`, `CANCELLED`, `EXPIRED` |
+| `PROCESSING` | `FULFILLED`, `FAILED`, `ACTIVE`, `CANCELLED`, `EXPIRED` |
+| `FAILED` | `REVISION_REQUESTED`, `DISPUTED`, `FULFILLED` |
+| `REVISION_REQUESTED` | `PROCESSING` (resubmitted), `ACTIVE`, `CANCELLED`, `EXPIRED` |
+| `FULFILLED`, `REMEDIATED` | `DISPUTED` |
+| `DISPUTED` | `FULFILLED`, `FAILED`, `REMEDIATED` |
+| `CANCELLED`, `EXPIRED`, `REJECTED`, `RECORDED` | none |
+
+A given Record can reach fewer of these; its own `validTransitions` is the answer for that Record.
 
 `RECORDED` is a terminal status for notarize-only Types. Records of a Type
 that did not declare a completion phase land here at create.
