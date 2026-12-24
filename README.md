@@ -242,7 +242,7 @@ reusable either way.
 
 | Resource | Description |
 |----------|-------------|
-| `client.records` | Create, search, count (`counts`), transition, delegate, fetch Records, submit the principal verdict (`submitVerdict`), and as the performer hand a Record back (`decline`) or answer a notarized one (`performerResponse`) |
+| `client.records` | Create, search, count (`counts`), transition, delegate, fetch Records, submit the principal verdict (`submitVerdict`), as the performer hand a Record back (`decline`) or answer a notarized one (`performerResponse`), and work a permit (`approve`, `deny`, `revoke`, `redeem`, `getPermitEvidence`) |
 | `client.completions` | Submit and manage performer evidence |
 | `client.gate` | Run the gate evaluation (`evaluate`) against a Record's criteria (advisory in `principal` mode, final in `auto`) |
 | `client.scitt` | SCITT/SCRAPI entries (`register`, `get`), Transparency Service key set, signed tree heads (`listCheckpoints`) and RFC 9162 consistency proofs (`getConsistencyProof`) |
@@ -1076,19 +1076,103 @@ const admin = new AgledgerClient({ apiKey: process.env.AGLEDGER_ADMIN_API_KEY!, 
 const checkpoints = await admin.audit.vaultCheckpoints.list({ recordId });
 ```
 
+## Permits
+
+A permit is a Record of a Type whose lifecycle is `permit`: an action proposed
+before it runs, an approver's signed decision on it, and each use of the
+approval. The agent in front of the action (a gateway, a tool wrapper) creates
+the permit and names the party that asked; an approver that is neither of them
+approves or denies it; the creating agent redeems it just before the action
+runs. Every step is a signed entry on the permit's chain.
+
+```ts
+import { AgledgerClient, actionDigest } from '@agledger/sdk';
+
+const checker = new AgledgerClient({ apiKey: process.env.AGLEDGER_CHECKER_KEY! });   // scope profile agent-checker
+const approver = new AgledgerClient({ apiKey: process.env.AGLEDGER_APPROVER_KEY! }); // scope profile agent-approver
+
+const criteria = {
+  action: 'payments.refund',
+  target: 'order:4711',
+  parameters: { amountMinor: 12500, currency: 'EUR' },
+  reason: 'Goods returned undamaged',
+};
+
+// 1. Propose the action. `requestedBy` is the party the checker authenticated.
+const permit = await checker.records.create({
+  type: 'permit-generic-v1',
+  requestedBy: { subject: 'user:alice@example.com', issuer: 'https://idp.example.com' },
+  criteria,
+});
+console.log(permit.status, permit.awaitingActor); // PENDING_APPROVAL approver
+
+// 2. The approver works its queue.
+const queue = await approver.records.search({ awaitingActor: 'approver' });
+await approver.records.approve(queue.data[0]!.id, 'Return confirmed by the warehouse');
+// or: await approver.records.deny(id, 'Out of policy');
+
+// 3. Just before the action runs, use the approval. `requestId` names this
+//    use: sending the same one again returns the same answer (`replayed`).
+const use = await checker.records.redeem(permit.id, {
+  actionDigest: actionDigest(criteria),
+  requestId: 'refund-4711-attempt-1',
+});
+console.log(use.redemptionNumber, use.redemptionsRemaining, use.status);
+```
+
+`actionDigest(criteria)` is the SHA-256, in lowercase hex, of the RFC 8785
+canonical form of `criteria`, which is what the Server stores as the permit's
+`actionDigest`. Compute it from the action you are about to run: a redeem whose
+digest differs from the approved one is refused, so an approval covers exactly
+the action the approver read. `records.search({ actionDigest, status: 'APPROVED' })`
+finds an approval that already covers an action.
+
+A permit Type declares `approval`: how long a request waits for a decision
+(`pendingTtlSeconds`), how long an approval lasts (`approvedTtlSeconds`) and
+how many uses it allows (`maxRedemptions`). A request or approval that runs out
+of time reads `EXPIRED`. `records.revoke(id, reason)` ends a pending or approved
+permit early, from the agent that created it or from an approver. `nextActions`
+on a permit lists the calls its current status allows the caller.
+
+`records.getPermitEvidence(id)` returns the whole story in one read: the exact
+action, who asked, who decided and when, every use, and named checks over the
+signed chain (`overall` is `consistent` when every one passed). The same
+checks run offline over the permit's audit export:
+
+```ts
+import { verifyPermitEvidence } from '@agledger/sdk/verify';
+
+const exported = await client.records.getAuditExport(permit.id);
+const evidence = verifyPermitEvidence(exported);
+console.log(evidence?.overall, evidence?.decision.outcome, evidence?.redemptions.length);
+```
+
+An API gateway can ask the Server whether a request needs an approval before
+forwarding it. Which requests it holds is the org's gate policy:
+`admin.getGatePolicy()` and `admin.setGatePolicy({ routes })`, an ordered list
+in which the first matching route names the permit Type its approval is asked
+under. A request no route matches is forwarded with nothing recorded.
+
+The Server refuses a UUID in a JSON body that is not lowercase. The typed
+methods send identifier fields (`principalAgentId`, `ids`, `completionId` and
+the like) in lowercase whatever you pass; `criteria`, `metadata` and every
+other value of yours goes out as given.
+
 ## Record Lifecycle
 
 | Status | Can move to |
 |---|---|
-| `CREATED` | `ACTIVE`, `PROPOSED`, `CANCELLED`, `EXPIRED` |
+| `CREATED` | `ACTIVE`, `PROPOSED`, `REJECTED` (the performer declined), `CANCELLED`, `EXPIRED` |
 | `PROPOSED` | `CREATED` (the performer accepted), `REJECTED`, `CANCELLED`, `EXPIRED` |
-| `ACTIVE` | `PROCESSING`, `CANCELLED`, `EXPIRED` |
+| `ACTIVE` | `PROCESSING`, `REJECTED` (the performer declined), `CANCELLED`, `EXPIRED` |
 | `PROCESSING` | `FULFILLED`, `FAILED`, `ACTIVE`, `CANCELLED`, `EXPIRED` |
-| `FAILED` | `REVISION_REQUESTED`, `DISPUTED`, `FULFILLED` |
-| `REVISION_REQUESTED` | `PROCESSING` (resubmitted), `ACTIVE`, `CANCELLED`, `EXPIRED` |
-| `FULFILLED`, `REMEDIATED` | `DISPUTED` |
+| `FAILED` | `REVISION_REQUESTED`, `DISPUTED`, `FULFILLED`, `CANCELLED` |
+| `REVISION_REQUESTED` | `PROCESSING` (resubmitted), `ACTIVE`, `REJECTED`, `CANCELLED`, `EXPIRED` |
+| `FULFILLED`, `REMEDIATED` | `DISPUTED`, `FAILED` |
 | `DISPUTED` | `FULFILLED`, `FAILED`, `REMEDIATED` |
-| `CANCELLED`, `EXPIRED`, `REJECTED`, `RECORDED` | none |
+| `PENDING_APPROVAL` (a permit awaiting its approver) | `APPROVED`, `DENIED`, `REVOKED`, `EXPIRED` |
+| `APPROVED` | `REDEEMED` (its last use), `REVOKED`, `EXPIRED` |
+| `CANCELLED`, `EXPIRED`, `REJECTED`, `RECORDED`, `REDEEMED`, `DENIED`, `REVOKED` | none |
 
 A given Record can reach fewer of these; its own `validTransitions` is the answer for that Record.
 

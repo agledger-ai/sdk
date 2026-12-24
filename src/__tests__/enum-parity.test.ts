@@ -106,7 +106,7 @@ describe('enum-member parity', () => {
   it('parses whole unions, not the part before the first comment', () => {
     // The specific regression: a semicolon inside a `//` heading truncated
     // WebhookEventType to 8 of its members.
-    expect(unions.WebhookEventType).toHaveLength(42);
+    expect(unions.WebhookEventType).toHaveLength(47);
     expect(unions.WebhookEventType).toContain('*');
     expect(unions.WebhookEventType).toContain('record.federation_activated');
   });
@@ -164,6 +164,8 @@ describe('enum-member parity', () => {
     // AcceptanceStatus: the spec declares it `type: ["null","string"]`, free-form.
     // RecordType: customer-registered, so the API cannot enumerate it.
     // RevocationReason: no enum on the wire.
-    expect(snapshot.enumsUnpinned).toEqual(['AcceptanceStatus', 'RecordType', 'RevocationReason']);
+    // PermitAction: the four permit calls, a subset of the nextActions enum
+    // that RecordNextAction pins whole.
+    expect(snapshot.enumsUnpinned).toEqual(['AcceptanceStatus', 'PermitAction', 'RecordType', 'RevocationReason']);
   });
 });

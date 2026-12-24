@@ -551,11 +551,14 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
     expect(Object.keys(subpath).toSorted()).toEqual([
       'NODE_FLOOR',
       'NOT_A_RECORD_EXPORT',
+      'PERMIT_EVIDENCE_CHECKS',
+      'actionDigest',
       'anchorObjectKeyOfPath',
       'auditVaultExportKind',
       'belowFloorNotice',
       'capVerdict',
       'hostRefusalCause',
+      'isPermitExport',
       'orgReadDocumentKind',
       'pinPredatesDetail',
       'readComplianceRecords',
@@ -568,6 +571,7 @@ describe('@agledger/sdk/verify: its runtime surface', () => {
       'verifyOrgReadCheckpoint',
       'verifyOrgReadLog',
       'verifyOrgReadProof',
+      'verifyPermitEvidence',
       'verifySchemaChainExport',
       'walkOrder',
     ]);

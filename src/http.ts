@@ -70,6 +70,7 @@ import {
   PaginationLimitError,
   StreamHeldBackError,
 } from './errors.js';
+import { withLowercaseIds } from './body-uuids.js';
 
 /**
  * The routes that take an `AGLedger-On-Behalf-Of` delegation token: the ones the
@@ -84,7 +85,7 @@ const ON_BEHALF_OF_ROUTES: ReadonlyArray<readonly [method: string, pattern: RegE
   ['PATCH', /\/v1\/records\/[^/]+$/],
   [
     'POST',
-    /\/v1\/records\/[^/]+\/(?:transition|cancel|revision|accept|reject|decline|performer-response|references|verdict|completions|dispute|dispute\/evidence|dispute\/withdraw|compliance-records|ai-impact-assessment)$/,
+    /\/v1\/records\/[^/]+\/(?:transition|cancel|revision|accept|reject|decline|performer-response|approve|deny|revoke|redeem|references|verdict|completions|dispute|dispute\/evidence|dispute\/withdraw|compliance-records|ai-impact-assessment)$/,
   ],
   ['POST', /\/v1\/disputes\/[^/]+\/resolve$/],
 ];
@@ -460,8 +461,9 @@ export class HttpClient {
     path: string,
     body?: unknown,
     options?: RequestOptions,
+    params?: Record<string, unknown>,
   ): Promise<T> {
-    const url = this.buildUrl(path);
+    const url = this.buildUrl(path, params);
     return this.request<T>('PUT', url, body, options);
   }
 
@@ -850,7 +852,9 @@ export class HttpClient {
 
     // Serialize once: a body signature covers these exact bytes, so every
     // attempt sends the same string.
-    const payload = body !== undefined ? JSON.stringify(body, refuseNonFinite) : undefined;
+    const payload = body !== undefined
+      ? JSON.stringify(withLowercaseIds(method, url.split('?')[0] ?? url, body), refuseNonFinite)
+      : undefined;
     const signature = await this.signatureHeaders(
       options,
       payload !== undefined ? new TextEncoder().encode(payload) : undefined,

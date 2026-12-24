@@ -99,6 +99,16 @@ export class OidcExchangeError extends AgledgerApiError {
   }
 }
 
+/** The mint instant a cert JWS signs as `iat`, in milliseconds, or undefined when it carries none. */
+function mintedAt(certJws: string): number | undefined {
+  try {
+    const payload = JSON.parse(Buffer.from(certJws.split('.')[1] ?? '', 'base64url').toString('utf8')) as { iat?: unknown };
+    return typeof payload.iat === 'number' && Number.isFinite(payload.iat) ? payload.iat * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A credential that exchanges your identity provider's OIDC token for a
  * short-lived AGLedger cert (`POST /v1/auth/oidc/cert`) and presents the cert
@@ -221,8 +231,11 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
     }
     // Measure the refresh point on this machine's clock from the cert's own
     // lifetime, so clock skew against the Server cannot make a fresh cert
-    // look stale or an expired one look fresh.
-    const lifetime = Math.max(0, expiresAt - issuedAt);
+    // look stale or an expired one look fresh. The lifetime runs from the
+    // mint, which the cert JWS signs as `iat`: `cert.issuedAt` is the start
+    // of validity, which a Server sets before the mint to cover a replica
+    // whose clock is behind, and time counted from it would outlast the cert.
+    const lifetime = Math.max(0, expiresAt - (mintedAt(certJws) ?? issuedAt));
     const now = Date.now();
     cached = { token: certJws, refreshAt: now + refreshFraction * lifetime, expiresAt: now + lifetime };
     return certJws;

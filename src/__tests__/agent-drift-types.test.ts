@@ -118,7 +118,7 @@ describe('operator surfaces', () => {
   });
 
   it('trusted issuers can auto-provision agents under a scope ceiling', () => {
-    expectTypeOf<AutoProvisionScopeProfile>().toEqualTypeOf<'agent-full' | 'agent-readonly' | 'agent-performer-only'>();
+    expectTypeOf<AutoProvisionScopeProfile>().toEqualTypeOf<'agent-full' | 'agent-readonly' | 'agent-performer-only' | 'agent-approver' | 'agent-checker'>();
     expectTypeOf<TrustedIssuer['autoProvisionAgents']>().toEqualTypeOf<boolean>();
     expectTypeOf<TrustedIssuer['autoProvisionScopeProfile']>().toEqualTypeOf<AutoProvisionScopeProfile | null>();
     expectTypeOf<TrustedIssuer['autoProvisionMaxAgents']>().toEqualTypeOf<number>();

@@ -427,6 +427,10 @@ export interface TypeSchema {
   completionSchema: Record<string, unknown>;
   rulesConfig?: SchemaRulesConfig;
   quickStart?: SchemaQuickStart | null;
+  /** What Records of this Type do. */
+  lifecycle?: SchemaLifecycle;
+  /** The approval terms of a permit Type; null or absent on any other. */
+  approval?: SchemaApproval | null;
 }
 
 /** Copy-pasteable example payloads for a contract type. */
@@ -859,6 +863,11 @@ export interface RegisterSchemaParams {
   description?: string;
   category?: string;
   /**
+   * Declares a permit Type: a Record of it is one proposed action that waits
+   * for an approver, and is then redeemed before the action runs.
+   */
+  approval?: SchemaApproval;
+  /**
    * Default gate mode applied to records of this type when the create payload
    * omits `gateMode`. Omit for the Server default (`auto`). Set `principal` so
    * records created from the quickStart cannot silently auto-settle. An explicit
@@ -985,6 +994,10 @@ export interface SchemaVersionDetail {
   federateDisputes?: boolean;
   rulesConfig?: SchemaRulesConfig;
   quickStart?: SchemaQuickStart | null;
+  /** What Records of this Type do. */
+  lifecycle?: SchemaLifecycle;
+  /** The approval terms of a permit Type; null or absent on any other. */
+  approval?: SchemaApproval | null;
   /** Present on `getVersion()` reads only. */
   recordSchema?: Record<string, unknown>;
   /** Present on `getVersion()` reads only. */
@@ -1048,7 +1061,12 @@ export type RecordStatusFilter =
   | 'EXPIRED'
   | 'CANCELLED'
   | 'REJECTED'
-  | 'RECORDED';
+  | 'RECORDED'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REDEEMED'
+  | 'DENIED'
+  | 'REVOKED';
 
 /** Customer-facing Record statuses. The API maps internal states to these display statuses. Accepts any string for forward compatibility. */
 export type RecordStatus = RecordStatusFilter | (string & {});
@@ -1066,6 +1084,57 @@ export type RecordTransitionAction =
   | 'activate'
   | 'cancel'
   | (string & {});
+
+/**
+ * What a Record's `nextActions` can name: the `/transition` actions, and on a
+ * permit its own calls ({@link PermitAction}), each of which is its own route.
+ */
+export type RecordNextAction =
+  | 'register'
+  | 'propose'
+  | 'activate'
+  | 'cancel'
+  | 'approve'
+  | 'deny'
+  | 'revoke'
+  | 'redeem'
+  | (string & {});
+
+/**
+ * A permit's own calls, as a permit's `nextActions` names them. Each is its
+ * own route (`records.approve`, `deny`, `revoke`, `redeem`), not a
+ * `/transition` action.
+ */
+export type PermitAction = 'approve' | 'deny' | 'revoke' | 'redeem';
+
+/**
+ * The party a permit is asked for, as the creating key authenticated it. An
+ * approver whose identity matches it cannot approve.
+ */
+export interface PermitRequester {
+  /** The requesting party, as the identity provider or gateway that authenticated it names it. */
+  subject: string;
+  /**
+   * URI of the identity provider `subject` is a name in. Without it, an
+   * approver carrying this `subject` at any issuer is taken to be this party.
+   */
+  issuer?: string;
+  /** The AGLedger agent this party is, when it is one. An agent in the Record's org. */
+  agentId?: string;
+}
+
+/** What a Type's `approval` block declares, which makes it a permit Type. */
+export interface SchemaApproval {
+  /** How long a permit waits for a decision, in seconds. */
+  pendingTtlSeconds: number;
+  /** How long an approval lasts, in seconds. */
+  approvedTtlSeconds: number;
+  /** How many uses one approval covers. */
+  maxRedemptions?: number;
+}
+
+/** What Records of a Type do: notarize-only, completion plus verdict, or approval before an action. */
+export type SchemaLifecycle = 'notarize' | 'gated' | 'permit' | (string & {});
 
 export type OperatingMode = 'cleartext' | 'encrypted';
 /**
@@ -1275,16 +1344,17 @@ export interface RecordRow {
    * immutable thereafter. Orthogonal to delegation: `parentRecordId` says what
    * this Record is part of, `supersedesRecordId` says which earlier Record it
    * makes stale. It sits inside the create-time signature, so an offline
-   * verifier reconstructs the same lineage the API reports.
+   * verifier reconstructs the same lineage the API reports. Null on a Record
+   * that replaces none.
    */
-  supersedesRecordId?: string | null;
+  supersedesRecordId: string | null;
   /**
    * How many later Records name this one as their `supersedesRecordId`. 0 means
    * this Record is current. Greater than 1 is a FORK: two writers superseded the
    * same Record independently, so there are that many current heads and no single
    * answer; list them with `records.search({ supersedesRecordId: id })`.
    */
-  supersededByCount?: number;
+  supersededByCount: number;
   /** Delegation-shell indicator: true when parent's principal org equals this child's performer org. NULL on root and on children without a performer. Informational only. */
   parentPrincipalOrgMatchesPerformer?: boolean | null;
   /** Reason provided for the last state transition. */
@@ -1319,8 +1389,11 @@ export interface RecordRow {
   activatedAt?: string | null;
   /** ISO 8601 timestamp when the Record was fulfilled. */
   fulfilledAt?: string | null;
-  /** Valid next actions from current state: exact action names accepted by /transition right now. */
-  nextActions?: string[];
+  /**
+   * What the caller can do now. On most Records, the action names
+   * `/transition` accepts; on a permit, its own calls ({@link PermitAction}).
+   */
+  nextActions?: RecordNextAction[];
   /** Valid target statuses from current state. */
   validTransitions?: string[];
   /**
@@ -1402,8 +1475,17 @@ export interface RecordRow {
   outcome?: 'success' | 'failure' | 'denied' | 'partial' | (string & {}) | null;
   /** Optional grouping ID supplied at create. Multiple Records sharing a correlationId can be queried via /v1/records/search?correlationId=... */
   correlationId?: string | null;
-  /** Free-form identifier of the human or upstream system that asked for the work. */
-  requestedBy?: string | null;
+  /**
+   * Who asked for the work: a free-form identifier on most Records, and on a
+   * permit the {@link PermitRequester} the creating key authenticated.
+   */
+  requestedBy?: string | PermitRequester | null;
+  /**
+   * On a permit, SHA-256 (lowercase hex) of the RFC 8785 canonical form of
+   * `criteria`: the one action the approval covers. `actionDigest()` computes
+   * the same value. Absent or null on any other Record.
+   */
+  actionDigest?: string | null;
   /** External entity references attached to this Record (present on single-Record fetch only). */
   references?: EntityReference[];
   /** Suggested next API calls based on current Record state. */
@@ -1417,7 +1499,7 @@ export interface RecordRow {
   /** ID of the most recent Completion submitted against this Record, or null. */
   latestCompletionId?: string | null;
   /** Which role the Record is currently awaiting, or null when not blocked on anyone. */
-  awaitingActor?: 'principal' | 'performer' | 'system' | null;
+  awaitingActor?: 'principal' | 'performer' | 'system' | 'approver' | (string & {}) | null;
   /** Terminal-state reason string, or null while non-terminal. */
   terminalReason?: string | null;
   /** ISO 8601 timestamp when the Record expired, or null. */
@@ -1891,8 +1973,12 @@ export interface CreateRecordParams {
   outcome?: 'success' | 'failure' | 'denied' | 'partial' | (string & {});
   /** Optional grouping ID: multiple Records sharing a correlationId can be queried together. */
   correlationId?: string;
-  /** Free-form identifier of the human or upstream system that asked for the work. */
-  requestedBy?: string;
+  /**
+   * Who asked for the work. A free-form string on most Types. A permit Type
+   * requires the {@link PermitRequester} object: the party the creating key
+   * authenticated, which is the party that cannot approve.
+   */
+  requestedBy?: string | PermitRequester;
   /** Auto-transition to ACTIVE after create (CREATED → register → activate in one request). */
   autoActivate?: boolean;
   /** Constraint inheritance mode. Omit to inherit the org's `enforcement.constraintInheritanceDefault` (`none` unless the org set it). */
@@ -2021,6 +2107,10 @@ export interface RecordFilterParams {
   superseded?: boolean;
   /** Filter to the successors of a Record: those declaring this id as superseded. */
   supersedesRecordId?: string;
+  /** Permits for one action: the digest `actionDigest()` computes over its `criteria`. */
+  actionDigest?: string;
+  /** `approver`: the permits waiting for a decision, which is an approver's queue. */
+  awaitingActor?: 'approver';
   /**
    * Filter on signed criteria values. Unlike {@link SearchRecordsParams.metadata},
    * criteria sits inside the record signature, so this selects on the same bytes
@@ -2651,6 +2741,11 @@ export type WebhookEventType =
   // Entity references
   | 'record.reference_added'
   | 'agent.reference_added'
+  | 'record.permit_requested'
+  | 'record.permit_approved'
+  | 'record.permit_denied'
+  | 'record.permit_revoked'
+  | 'record.permit_redeemed'
   | (string & {});
 
 /**
@@ -3027,6 +3122,11 @@ export type EventType =
   | 'signal.received'
   | 'system.cascading_gate_enqueue_failed'
   | 'system.verification_enqueue_failed'
+  | 'record.permit_requested'
+  | 'record.permit_approved'
+  | 'record.permit_denied'
+  | 'record.permit_revoked'
+  | 'record.permit_redeemed'
   | (string & {});
 
 /** Query parameters for the global event listing (`GET /v1/events`). */
@@ -3610,7 +3710,8 @@ export type AuditChainIntegrityReasonCode =
   | 'content_row_missing'
   | 'content_row_record_mismatch'
   | 'content_row_unsigned'
-  | 'schema_ref_drift';
+  | 'schema_ref_drift'
+  | 'actor_drift';
 
 /** Specific failure mode inside `chainIntegrityDetail`. */
 export type AuditChainFailure = AuditChainFailureCode | null;
@@ -3666,7 +3767,8 @@ export type AuditChainFailureCode =
   | 'content_row_missing'
   | 'content_row_record_mismatch'
   | 'content_row_unsigned'
-  | 'schema_ref_drift';
+  | 'schema_ref_drift'
+  | 'actor_drift';
 
 export interface AuditChainIntegrityDetail {
   brokenAtPosition: number | null;
@@ -4017,6 +4119,8 @@ export interface OrgAdminRead {
   callerKeyId: string | null;
   /** The OIDC identity that performed the read, null for an API-key caller. */
   callerOidc?: { iss: string; sub: string } | null;
+  /** The agent the reading key belongs to, when an agent read it (a permit's approver); null for any other reader. */
+  callerAgentId?: string | null;
   filterApplied: string;
   /** `interactive`, `scheduled-job`, or `export-batch:<uuid>`. */
   readContext: string;
@@ -5364,6 +5468,8 @@ export interface ProvisioningReloadResult {
   agents?: ProvisioningReloadCounts;
   webhooks?: ProvisioningReloadCounts;
   schemas?: ProvisioningReloadCounts;
+  /** Gate policies the provisioning directory declares, one per org. */
+  gatePolicies?: ProvisioningReloadCounts;
   apiKeys?: {
     created?: number;
     skipped?: number;
@@ -5668,6 +5774,12 @@ export interface ApiErrorResponse {
   /** Seconds to wait before retrying. Present on 429 bodies; the SDK also
    *  reads it into {@link RateLimitError.retryAfter} when the header is absent. */
   retryAfterSeconds?: number;
+  /**
+   * On a 422 `reason: permit_denied_recently`: the seconds for which the same
+   * permit request is still refused after its denial. The refusal is not
+   * retryable, so this is not a wait after which to resend.
+   */
+  cooldownSeconds?: number;
   /** Validation error details (present on 400/422). */
   details?: ValidationErrorDetail[] | Record<string, unknown> | unknown[] | null;
   /** Structured validation errors (RFC 9457 extension, present on 400). */
@@ -6872,6 +6984,7 @@ export type VaultScanBreakReason =
   | 'batch_unattested'
   | 'batch_leaf_mismatch'
   | 'batch_head_invalid'
+  | 'actor_drift'
   | (string & {});
 
 /**
@@ -7013,6 +7126,8 @@ export type OrgReadsBreakReason =
   | 'checkpoint_key_not_yet_active'
   | 'checkpoint_key_expired'
   | 'verification_error'
+  | 'leaf_actor_drift'
+  | 'leaf_context_drift'
   | (string & {});
 
 /** One org whose cross-party read log broke in a vault scan. */
@@ -7733,7 +7848,7 @@ export type TrustedIssuerAlg =
 export type TrustedIssuerAppliesTo = 'agent' | 'principal' | 'admin' | 'any';
 
 /** The agent scope profiles a trusted issuer may grant to the agents it creates. */
-export type AutoProvisionScopeProfile = 'agent-full' | 'agent-readonly' | 'agent-performer-only';
+export type AutoProvisionScopeProfile = 'agent-full' | 'agent-readonly' | 'agent-performer-only' | 'agent-approver' | 'agent-checker';
 
 /**
  * A trusted OIDC issuer. Tokens minted by this issuer can be exchanged for
@@ -8964,4 +9079,165 @@ export interface BackupHealth {
   ageSeconds: number | null;
   /** The age beyond which `status` reads `stale`. */
   maxAgeHours: number;
+}
+
+// Permits: approval before an action
+
+/** Body of `POST /v1/records/{id}/redeem`. */
+export interface RedeemPermitParams {
+  /**
+   * The digest of the action about to be performed: `actionDigest(criteria)`.
+   * A digest other than the permit's is refused (`permit_digest_mismatch`).
+   */
+  actionDigest: string;
+  /**
+   * Your id for this one use, 1 to 128 characters, unique per permit. Sending
+   * the same one again returns the first answer with `replayed: true` and uses
+   * nothing, so reuse it when a response was lost.
+   */
+  requestId: string;
+}
+
+/** One use of an approved permit (`POST /v1/records/{id}/redeem`). Perform the action on this answer and on nothing else. */
+export interface PermitRedemption {
+  recordId: string;
+  /** The digest of the action the approval covers. */
+  actionDigest: string;
+  requestId: string;
+  /** Which use of the permit this is, from 1. */
+  redemptionNumber: number;
+  /** How many uses the approval allows. */
+  redemptionsAllowed: number;
+  /** How many uses were left after this one. */
+  redemptionsRemaining: number;
+  redeemedAt: string;
+  /** The permit's status as this redemption left it: REDEEMED after the last use, else APPROVED. */
+  status: RecordStatus;
+  /** When the approval ends. */
+  deadline: string;
+  /** True when this `requestId` had already been redeemed and this is that answer again. */
+  replayed: boolean;
+  nextSteps?: NextStep[];
+}
+
+/** Who wrote a permit entry, as the chain records it. */
+export interface PermitEvidenceActor {
+  /** The API key that called. A sign-in or an ephemeral cert has none and carries one fixed id; `oidcIss` and `oidcSub` say who that was. */
+  keyId: string;
+  /** `agent`, `admin` or `platform`. */
+  role: string;
+  /** The agent for an agent key, the org for an admin one. */
+  ownerId: string;
+  /** The owner's name now. Not part of the entry. */
+  displayName: string | null;
+  oidcIss: string | null;
+  oidcSub: string | null;
+  /** The party a validated `AGLedger-On-Behalf-Of` token said the call was for. */
+  onBehalfOf: { iss: string; sub: string } | null;
+}
+
+/** The names of the checks `GET /v1/records/{id}/permit-evidence` runs. */
+export type PermitEvidenceCheckName =
+  | 'chain_intact'
+  | 'record_matches_chain'
+  | 'decider_is_separate'
+  | 'action_digest_consistent'
+  | 'redemptions_within_approval'
+  | 'redemption_numbers_complete'
+  | 'redemptions_match_chain'
+  | 'no_redemption_after_end'
+  | (string & {});
+
+/**
+ * The evidence on one permit (`GET /v1/records/{id}/permit-evidence`): who
+ * asked for which exact action, who decided and when, every use, and the
+ * checks that hold the signed entries, the Record and the stored uses to each
+ * other. It describes what happened; only a redeem clears an action to run.
+ */
+export interface PermitEvidenceReport {
+  recordId: string;
+  type: string;
+  /** The Type version the permit is pinned to. */
+  contractVersion: string;
+  status: RecordStatus;
+  /** `inconsistent` when any check failed. */
+  overall: 'consistent' | 'inconsistent';
+  actionDigest: string | null;
+  /** The exact action, from the signed creation entry. */
+  criteria: Record<string, unknown>;
+  requestedBy: PermitRequester | null;
+  /** The agent that created the permit. */
+  principalAgentId: string;
+  /** The creation entry. Null when the chain holds none. */
+  request: { requestedAt: string; actor: PermitEvidenceActor; deadline: string | null } | null;
+  decision: {
+    /** `none` when no approver decided it. */
+    outcome: 'approved' | 'denied' | 'none';
+    decidedAt: string | null;
+    actor: PermitEvidenceActor | null;
+    /** The approver's `note`, or its `reason` for a denial. */
+    statement: string | null;
+    /** When the approval ends; null unless approved. */
+    deadline: string | null;
+    /** How many uses the approval allowed; null unless approved. */
+    redemptionsAllowed: number | null;
+  };
+  /** Every use, in chain order, then any stored use no entry accounts for. */
+  redemptions: Array<{
+    redemptionNumber: number | null;
+    requestId: string | null;
+    redeemedAt: string | null;
+    redeemedByKeyId: string | null;
+    /** Its PERMIT_REDEEMED entry; null when the chain holds none. */
+    chainPosition: number | null;
+  }>;
+  revocation: { revokedAt: string; actor: PermitEvidenceActor; reason: string | null } | null;
+  expiry: { expiredAt: string; previousStatus: string | null } | null;
+  /** Every check, passed or failed. */
+  checks: Array<{ name: PermitEvidenceCheckName; passed: boolean; detail: string }>;
+  /** What this answer does not establish, and why. */
+  notChecked: Array<{ name: string; detail: string }>;
+  nextSteps?: NextStep[];
+  /** Present on a read the Server logs: one by a caller that is not a party to the Record. */
+  recordRead?: RecordReadCompletion;
+}
+
+// Gate policy: which requests an API gateway holds for approval
+
+/** One route of a gate policy: the requests it matches are held until a permit of `type` is approved. */
+export interface GatePolicyRoute {
+  /** Exact host names, lowercase, without a port. Omit to match any host. */
+  hosts?: string[];
+  /** HTTP methods, uppercase. Omit to match any method. A route that lists GET holds HEAD too. */
+  methods?: string[];
+  /** One of `exact` (this path and no other) or `prefix` (this path and every path below it). */
+  path: { exact?: string; prefix?: string };
+  /** The permit Type the approval is asked for under. `permit-http-request-v1` is seeded for this. */
+  type: string;
+  /** Headers whose values are part of the approved action. */
+  boundHeaders: string[];
+  /** How much of the body the action carries: its digest and readable JSON, its digest only, or nothing. */
+  body: 'full' | 'digest' | 'none';
+  /** Where the gateway puts the caller it authenticated, which becomes the permit's `requestedBy`. */
+  caller: { subjectHeader: string; issuerHeader?: string };
+}
+
+/** Body of `PUT /v1/admin/gate/policy`: the whole list, in order, first match wins. */
+export interface SetGatePolicyParams {
+  routes: GatePolicyRoute[];
+}
+
+/** An org's gate policy (`GET` / `PUT /v1/admin/gate/policy`). */
+export interface GatePolicy {
+  orgId: string;
+  routes: GatePolicyRoute[];
+  /** When the list was last replaced; null when this org never had one. */
+  updatedAt: string | null;
+  /** `provisioning` while the provisioning directory declares this list, which refuses a PUT with 409. */
+  managedBy: 'provisioning' | null;
+  /** Why the list the provisioning directory last declared was not applied, or null. */
+  declaredUnapplied: string | null;
+  /** True while the org has no list but a declared one that was refused: every gate check answers `gate-unavailable`. */
+  checksRefused: boolean;
+  nextSteps?: NextStep[];
 }

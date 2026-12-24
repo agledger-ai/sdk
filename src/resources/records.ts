@@ -28,6 +28,9 @@ import type {
   CountRecordsParams,
   AuditExportFormat,
   RecordCounts,
+  PermitEvidenceReport,
+  PermitRedemption,
+  RedeemPermitParams,
 } from '../types.js';
 import { getValidTransitions as getTransitions } from '../record-lifecycle.js';
 
@@ -153,6 +156,67 @@ export class RecordsResource {
   /** Cancel a Record with an optional reason. */
   cancel(id: string, reason?: string, options?: RequestOptions): Promise<RecordRow> {
     return this.http.post<RecordRow>(path`/v1/records/${id}/cancel`, reason ? { reason } : {}, options);
+  }
+
+  /**
+   * Approve a permit: the one action in its `criteria`. The permit moves from
+   * PENDING_APPROVAL to APPROVED and its `deadline` becomes the end of the
+   * approval. Needs `permits:approve` and an identity to compare: an
+   * `agent-approver` key or an admin sign-in, not a static admin API key. The
+   * party that created the permit and the party `requestedBy` names are
+   * refused (403 `permit_approver_is_creator` / `permit_approver_is_requester`).
+   * The optional `note` (at most 2000 characters) is signed into the entry.
+   */
+  approve(id: string, note?: string, options?: RequestOptions): Promise<RecordRow> {
+    return this.http.post<RecordRow>(path`/v1/records/${id}/approve`, note ? { note } : {}, options);
+  }
+
+  /** Deny a permit waiting for a decision. It ends at DENIED. The optional `reason` is signed into the entry. */
+  deny(id: string, reason?: string, options?: RequestOptions): Promise<RecordRow> {
+    return this.http.post<RecordRow>(path`/v1/records/${id}/deny`, reason ? { reason } : {}, options);
+  }
+
+  /**
+   * Withdraw a pending or approved permit, as an approver or as the agent that
+   * created it. It ends at REVOKED; uses already made stand.
+   */
+  revoke(id: string, reason?: string, options?: RequestOptions): Promise<RecordRow> {
+    return this.http.post<RecordRow>(path`/v1/records/${id}/revoke`, reason ? { reason } : {}, options);
+  }
+
+  /**
+   * Redeem an approved permit just before performing its action. Only the
+   * agent that created the permit can, with `permits:redeem`. Perform the
+   * action on the answer this resolves to and on nothing else: a refusal is a
+   * 422 whose `reason` says why (`permit_not_approved`, `permit_expired`,
+   * `permit_redemptions_exhausted`, `permit_digest_mismatch`, ...).
+   *
+   * `requestId` names this one use. If the response is lost, send the same
+   * `requestId` again: it returns the first answer with `replayed: true` and
+   * uses nothing.
+   *
+   * @example
+   * ```ts
+   * import { actionDigest } from '@agledger/sdk';
+   *
+   * const use = await client.records.redeem(permit.id, {
+   *   actionDigest: actionDigest(action), // the action about to run
+   *   requestId: 'refund-4711-attempt-1',
+   * });
+   * ```
+   */
+  redeem(id: string, params: RedeemPermitParams, options?: RequestOptions): Promise<PermitRedemption> {
+    return this.http.post<PermitRedemption>(path`/v1/records/${id}/redeem`, params, options);
+  }
+
+  /**
+   * The evidence on one permit: who asked for which action, who decided and
+   * when, every use, and the checks that hold them together. Needs
+   * `audit:read`. `verifyPermitEvidence` from `@agledger/sdk/verify` runs the
+   * same checks offline over the permit's audit export.
+   */
+  getPermitEvidence(id: string, options?: RequestOptions): Promise<PermitEvidenceReport> {
+    return this.http.get<PermitEvidenceReport>(path`/v1/records/${id}/permit-evidence`, undefined, options);
   }
 
   /**

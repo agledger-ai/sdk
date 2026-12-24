@@ -75,6 +75,26 @@ function propNames(schema, spec, depth = 0) {
   return [...names].sort();
 }
 
+/**
+ * The body fields typed `format: uuid`, as dotted paths with `[]` for an
+ * array's items. The Server refuses one that is not lowercase, so the SDK
+ * folds exactly these (`src/body-uuids.ts`), and a test holds that table to
+ * this list.
+ */
+function uuidFields(schema, spec, prefix = '', depth = 0, out = new Set()) {
+  const resolved = deref(schema, spec);
+  if (!resolved || typeof resolved !== 'object' || depth > 6) return out;
+  if (resolved.format === 'uuid' && prefix !== '') out.add(prefix);
+  for (const key of ['allOf', 'oneOf', 'anyOf']) {
+    for (const sub of resolved[key] ?? []) uuidFields(sub, spec, prefix, depth + 1, out);
+  }
+  for (const [name, sub] of Object.entries(resolved.properties ?? {})) {
+    uuidFields(sub, spec, prefix === '' ? name : `${prefix}.${name}`, depth + 1, out);
+  }
+  if (resolved.items) uuidFields(resolved.items, spec, `${prefix}[]`, depth + 1, out);
+  return out;
+}
+
 function buildRoutes(spec, source) {
   const routes = [];
   for (const [path, item] of Object.entries(spec.paths ?? {})) {
@@ -91,6 +111,7 @@ function buildRoutes(spec, source) {
         tag: op.tags?.[0] ?? null,
         requiredFields: [...(jsonSchema.required ?? [])].sort(),
         bodyFields: propNames(jsonSchema, spec),
+        ...(uuidFields(jsonSchema, spec).size > 0 ? { uuidBodyFields: [...uuidFields(jsonSchema, spec)].sort() } : {}),
         queryFields: params.filter((p) => p.in === 'query').map((p) => p.name).sort(),
         pathParams: params.filter((p) => p.in === 'path').map((p) => p.name).sort(),
         responseCodes: Object.keys(op.responses ?? {})
@@ -162,9 +183,9 @@ function reportRoutes(prev, next) {
   for (const [key, a] of before) {
     const b = after.get(key);
     if (!b) continue;
-    for (const field of ['queryFields', 'bodyFields', 'requiredFields', 'pathParams']) {
-      const added = b[field].filter((x) => !a[field].includes(x));
-      const removed = a[field].filter((x) => !b[field].includes(x));
+    for (const field of ['queryFields', 'bodyFields', 'requiredFields', 'pathParams', 'uuidBodyFields']) {
+      const added = (b[field] ?? []).filter((x) => !(a[field] ?? []).includes(x));
+      const removed = (a[field] ?? []).filter((x) => !(b[field] ?? []).includes(x));
       if (added.length || removed.length) {
         drifted = true;
         const parts = [];

@@ -6,8 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+Permits, on a Server that serves them (`GET /lifecycle` lists `PENDING_APPROVAL`). Everything else works with the same Servers as 4.1.0.
+
+### Added
+
+- Permits: `records.approve(id, note?)`, `records.deny(id, reason?)`, `records.revoke(id, reason?)`, `records.redeem(id, { actionDigest, requestId })` and `records.getPermitEvidence(id)`. A permit is a Record of a Type whose `lifecycle` is `permit`: an action proposed before it runs, an approver's signed decision, and each use of the approval.
+- `actionDigest(criteria)`, from the package root and from `@agledger/sdk/verify`: the SHA-256 over the RFC 8785 canonical form of an action's `criteria`, the value `redeem` sends and the Server stores.
+- `verifyPermitEvidence(exportData, options)` and `isPermitExport` in `@agledger/sdk/verify`: the permit evidence checks, offline, over a permit's audit export.
+- `admin.getGatePolicy()` and `admin.setGatePolicy({ routes })`: the ordered list of requests an API gateway holds for approval.
+- `records.search()` and `records.counts()` take `actionDigest` and `awaitingActor: 'approver'` (the approver's queue).
+- Types: the statuses `PENDING_APPROVAL`, `APPROVED`, `REDEEMED`, `DENIED` and `REVOKED`; `RecordRow.actionDigest` and `nextActions`; `requestedBy` as `{ subject, issuer?, agentId? }`; `lifecycle` and `approval` on a Type; the five `record.permit_*` event types; `PermitRedemption`, `PermitEvidenceReport`, `GatePolicy` and their parts.
+- The scopes `permits:approve` and `permits:redeem`, and the scope profiles `agent-approver` and `agent-checker`. `admin-standard` holds both scopes, as the Server's does.
+- `callerAgentId` on an org-read log entry, `gatePolicies` on a provisioning reload result, `cooldownSeconds` on an error body, and the break reasons `actor_drift`, `leaf_actor_drift` and `leaf_context_drift`.
+
+### Fixed
+
+- `AGLedger-On-Behalf-Of` is sent on `approve`, `deny`, `revoke` and `redeem`. The SDK raised `ConfigurationError` for a delegation on those four routes, which the Server accepts it on.
+- An OIDC cert is refreshed on time against a Server that starts the cert's validity before its mint. The refresh point was measured from `cert.issuedAt`, which such a Server sets 30 seconds before the mint, so the SDK counted 30 seconds more lifetime than the cert had; with `refreshFraction` near 1 a request could go out on an expired cert and cost a 401 and a second exchange. The lifetime is now measured from the `iat` the cert signs.
+- Identifier fields in a request body go out in lowercase. A Server that refuses a UUID in a JSON body unless it is lowercase answered 400 to `records.batchGet([id.toUpperCase()])` and the like; `criteria`, `metadata` and every other caller value are sent as given.
+- `RECORD_TRANSITIONS`, `getValidTransitions` and `canTransitionTo` follow the graph `GET /lifecycle` serves: a performer's decline takes `CREATED`, `ACTIVE` and `REVISION_REQUESTED` to `REJECTED`, `FAILED` can be cancelled, and a dispute can take `FULFILLED` and `REMEDIATED` to `FAILED`.
+
 ### Changed
 
+- `RecordRow.supersedesRecordId` and `supersededByCount` are required, as the response schema states them.
 - The README lists every status a Record can move to, the disputed ones included, every exported error class, and the network errors and timeouts the client retries.
 
 ## [4.1.0] - 2026-12-16

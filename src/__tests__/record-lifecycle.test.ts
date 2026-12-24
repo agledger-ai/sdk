@@ -31,23 +31,29 @@ describe('RECORD_TRANSITIONS', () => {
   });
 
   it('is the graph GET /lifecycle serves', () => {
-    // Server 2.0.0, `record.states[s].validTransitions`: the union
-    // over both values of flipRecordStatusOnDispute. A dispute reopens a
-    // terminal outcome, and REMEDIATED is reached only from DISPUTED.
+    // `record.states[s].validTransitions` as a Server with permits serves
+    // it: the union over both values of flipRecordStatusOnDispute. A dispute
+    // reopens a terminal outcome, a decline ends a Record at REJECTED, and a
+    // permit runs PENDING_APPROVAL, APPROVED, then REDEEMED.
     expect(RECORD_TRANSITIONS).toEqual({
-      CREATED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED'],
+      CREATED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED', 'REJECTED'],
       PROPOSED: ['CANCELLED', 'CREATED', 'EXPIRED', 'REJECTED'],
-      ACTIVE: ['CANCELLED', 'EXPIRED', 'PROCESSING'],
+      ACTIVE: ['CANCELLED', 'EXPIRED', 'PROCESSING', 'REJECTED'],
       PROCESSING: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'FAILED', 'FULFILLED'],
-      REVISION_REQUESTED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROCESSING'],
+      REVISION_REQUESTED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROCESSING', 'REJECTED'],
       DISPUTED: ['FAILED', 'FULFILLED', 'REMEDIATED'],
-      FULFILLED: ['DISPUTED'],
-      FAILED: ['DISPUTED', 'FULFILLED', 'REVISION_REQUESTED'],
-      REMEDIATED: ['DISPUTED'],
+      FULFILLED: ['DISPUTED', 'FAILED'],
+      FAILED: ['CANCELLED', 'DISPUTED', 'FULFILLED', 'REVISION_REQUESTED'],
+      REMEDIATED: ['DISPUTED', 'FAILED'],
       EXPIRED: [],
       CANCELLED: [],
       REJECTED: [],
       RECORDED: [],
+      PENDING_APPROVAL: ['APPROVED', 'DENIED', 'EXPIRED', 'REVOKED'],
+      APPROVED: ['EXPIRED', 'REDEEMED', 'REVOKED'],
+      REDEEMED: [],
+      DENIED: [],
+      REVOKED: [],
     });
   });
 });
@@ -113,17 +119,26 @@ describe('canTransitionTo', () => {
 
 describe('getValidTransitions', () => {
   it('returns transitions for CREATED', () => {
-    expect(getValidTransitions('CREATED')).toEqual(['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED']);
+    expect(getValidTransitions('CREATED')).toEqual(['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED', 'REJECTED']);
   });
 
-  it('returns DISPUTED for a terminal outcome a dispute reopens, and nothing for the rest', () => {
-    expect(getValidTransitions('FULFILLED')).toEqual(['DISPUTED']);
+  it('returns what a dispute can do to a terminal outcome, and nothing for the rest', () => {
+    expect(getValidTransitions('FULFILLED')).toEqual(['DISPUTED', 'FAILED']);
+    expect(getValidTransitions('REDEEMED')).toEqual([]);
     expect(getValidTransitions('REJECTED')).toEqual([]);
     expect(getValidTransitions('RECORDED')).toEqual([]);
   });
 
   it('returns empty array for unknown statuses (forward compat)', () => {
     expect(getValidTransitions('UNKNOWN_STATUS')).toEqual([]);
+  });
+
+  it('follows a permit from its request to its last use', () => {
+    expect(getValidTransitions('PENDING_APPROVAL')).toEqual(['APPROVED', 'DENIED', 'EXPIRED', 'REVOKED']);
+    expect(getValidTransitions('APPROVED')).toEqual(['EXPIRED', 'REDEEMED', 'REVOKED']);
+    expect(canTransitionTo('PENDING_APPROVAL', 'REDEEMED')).toBe(false);
+    for (const end of ['REDEEMED', 'DENIED', 'REVOKED']) expect(isTerminalStatus(end)).toBe(true);
+    expect(isTerminalStatus('APPROVED')).toBe(false);
   });
 });
 

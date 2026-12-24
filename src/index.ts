@@ -523,6 +523,23 @@ export type {
   // Errors
   ApiErrorResponse,
   ValidationErrorDetail,
+
+  // Permits
+  PermitAction,
+  PermitRequester,
+  RecordNextAction,
+  SchemaApproval,
+  SchemaLifecycle,
+  RedeemPermitParams,
+  PermitRedemption,
+  PermitEvidenceActor,
+  PermitEvidenceCheckName,
+  PermitEvidenceReport,
+
+  // Gate policy
+  GatePolicy,
+  GatePolicyRoute,
+  SetGatePolicyParams,
 } from './types.js';
 
 // Error classes
@@ -547,6 +564,10 @@ export {
 
 // Scopes
 export { Scopes, ScopeProfiles, ScopeImplications } from './scopes.js';
+
+// The digest a permit's redeem call sends: SHA-256, lowercase hex, over the
+// RFC 8785 canonical form of the action's `criteria`.
+export { actionDigest } from '@agledger/verify-core';
 export type { Scope, ScopeProfile, ScopeProfileName } from './scopes.js';
 
 // Record State Machine

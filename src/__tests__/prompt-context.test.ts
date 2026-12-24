@@ -20,6 +20,8 @@ const baseRecord: RecordRow = {
   platform: 'test',
   status: 'ACTIVE',
   criteria: {},
+  supersedesRecordId: null,
+  supersededByCount: 0,
   deadline: '2026-04-01',
   submissionCount: 0,
   maxSubmissions: null,

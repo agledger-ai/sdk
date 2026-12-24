@@ -1788,7 +1788,7 @@ describe('SchemasResource', () => {
     const row = { status: 'FAILED', validTransitions: ['REVISION_REQUESTED'] } as unknown as RecordRow;
     expect(client.records.getValidTransitions(row)).toEqual(['REVISION_REQUESTED']);
     const bare = { status: 'FAILED' } as unknown as RecordRow;
-    expect(client.records.getValidTransitions(bare)).toEqual(['DISPUTED', 'FULFILLED', 'REVISION_REQUESTED']);
+    expect(client.records.getValidTransitions(bare)).toEqual(['CANCELLED', 'DISPUTED', 'FULFILLED', 'REVISION_REQUESTED']);
   });
 
   it('registers a schema', async () => {

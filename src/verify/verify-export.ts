@@ -30,17 +30,21 @@ import {
   verifyOrgReadCheckpoint as coreVerifyOrgReadCheckpoint,
   verifyOrgReadLog as coreVerifyOrgReadLog,
   verifyOrgReadProof as coreVerifyOrgReadProof,
+  verifyPermitEvidence as coreVerifyPermitEvidence,
   verifySchemaChainExport as coreVerifySchemaChainExport,
 } from '@agledger/verify-core';
 
 export {
   NODE_FLOOR,
   NOT_A_RECORD_EXPORT,
+  PERMIT_EVIDENCE_CHECKS,
+  actionDigest,
   anchorObjectKeyOfPath,
   auditVaultExportKind,
   belowFloorNotice,
   capVerdict,
   hostRefusalCause,
+  isPermitExport,
   orgReadDocumentKind,
   pinPredatesDetail,
   readComplianceRecords,
@@ -50,13 +54,14 @@ export {
   unverifiableDetail,
   walkOrder,
 } from '@agledger/verify-core';
-export type { RuntimeBelowFloor } from '@agledger/verify-core';
+export type { PermitEvidence, PermitEvidenceActor, PermitEvidenceCheck, PermitEvidenceCheckName, PermitEvidenceNotChecked, RuntimeBelowFloor } from '@agledger/verify-core';
 import type {
   BulkExportPage,
   ExportWalkInput,
   SchemaChainExportPage,
   VaultCheckpointsPage,
   OrgReadDumpRow,
+  PermitEvidence,
   VerifyOrgReadCheckpointResult,
   VerifyOrgReadLogResult,
   VerifyOrgReadOptions,
@@ -602,4 +607,25 @@ export function verifyExport(
   // A ComplianceRecord is a ComplianceRecordInput without the index signature
   // an interface does not carry; verify-core reads the same fields.
   return verifyAuditExport(exportData, options as CoreVerifyExportOptions);
+}
+
+/**
+ * Read a permit's evidence off its audit export, offline: who asked for which
+ * action, who decided and when, and every use, with the checks the Server's
+ * `records.getPermitEvidence()` runs, under the same names. The chain is
+ * verified with `options` exactly as {@link verifyExport} verifies it, and
+ * the `chain_intact` check reports the result. Returns null for an export
+ * that is not a permit's.
+ *
+ * @example
+ * ```ts
+ * import { verifyPermitEvidence } from '@agledger/sdk/verify';
+ *
+ * const exp = await client.records.getAuditExport(permitId);
+ * const evidence = verifyPermitEvidence(exp, { trustAnchors: [pin] });
+ * console.log(evidence?.overall, evidence?.decision.actor, evidence?.redemptions);
+ * ```
+ */
+export function verifyPermitEvidence(exportData: RecordAuditExport, options: VerifyExportOptions = {}): PermitEvidence | null {
+  return coreVerifyPermitEvidence(exportData, options as CoreVerifyExportOptions);
 }

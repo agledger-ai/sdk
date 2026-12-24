@@ -10,19 +10,24 @@ import type { RecordStatus } from './types.js';
  * Unknown statuses return empty arrays for forward compatibility.
  */
 export const RECORD_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  CREATED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED'],
+  CREATED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROPOSED', 'REJECTED'],
   PROPOSED: ['CANCELLED', 'CREATED', 'EXPIRED', 'REJECTED'],
-  ACTIVE: ['CANCELLED', 'EXPIRED', 'PROCESSING'],
+  ACTIVE: ['CANCELLED', 'EXPIRED', 'PROCESSING', 'REJECTED'],
   PROCESSING: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'FAILED', 'FULFILLED'],
-  REVISION_REQUESTED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROCESSING'],
+  REVISION_REQUESTED: ['ACTIVE', 'CANCELLED', 'EXPIRED', 'PROCESSING', 'REJECTED'],
   DISPUTED: ['FAILED', 'FULFILLED', 'REMEDIATED'],
-  FULFILLED: ['DISPUTED'],
-  FAILED: ['DISPUTED', 'FULFILLED', 'REVISION_REQUESTED'],
-  REMEDIATED: ['DISPUTED'],
+  FULFILLED: ['DISPUTED', 'FAILED'],
+  FAILED: ['CANCELLED', 'DISPUTED', 'FULFILLED', 'REVISION_REQUESTED'],
+  REMEDIATED: ['DISPUTED', 'FAILED'],
   EXPIRED: [],
   CANCELLED: [],
   REJECTED: [],
   RECORDED: [],
+  PENDING_APPROVAL: ['APPROVED', 'DENIED', 'EXPIRED', 'REVOKED'],
+  APPROVED: ['EXPIRED', 'REDEEMED', 'REVOKED'],
+  REDEEMED: [],
+  DENIED: [],
+  REVOKED: [],
 };
 
 /**
@@ -30,7 +35,7 @@ export const RECORD_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
  * are terminal although a dispute can still reopen them, so a terminal status
  * is not the same as one with no transitions.
  */
-export const TERMINAL_STATUSES: readonly string[] = ['FULFILLED', 'REMEDIATED', 'EXPIRED', 'CANCELLED', 'REJECTED', 'RECORDED'];
+export const TERMINAL_STATUSES: readonly string[] = ['FULFILLED', 'REMEDIATED', 'EXPIRED', 'CANCELLED', 'REJECTED', 'RECORDED', 'REDEEMED', 'DENIED', 'REVOKED'];
 
 /** Check whether a transition from `current` to `target` is valid. Unknown statuses return false. */
 export function canTransitionTo(current: RecordStatus, target: RecordStatus): boolean {

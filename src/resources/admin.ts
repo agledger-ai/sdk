@@ -83,6 +83,8 @@ import type {
   VaultSigningKeyRotation,
   VerifyVaultAnchorsParams,
   WebhookHealthEntry,
+  GatePolicy,
+  SetGatePolicyParams,
 } from '../types.js';
 
 /**
@@ -453,6 +455,28 @@ export class AdminResource {
       params as Record<string, unknown> | undefined,
       opts,
     );
+  }
+
+  /**
+   * The org's gate policy: the ordered list of requests an API gateway holds
+   * for approval when it asks `/v1/gate/check` or `/v1/gate/forward-auth`
+   * before forwarding. An org that never wrote one holds nothing. A platform
+   * key names the org with `orgId`; an admin key is bound to its own.
+   */
+  getGatePolicy(params?: { orgId?: string }, options?: RequestOptions): Promise<GatePolicy> {
+    return this.http.get<GatePolicy>('/v1/admin/gate/policy', params, options);
+  }
+
+  /**
+   * Replace the org's whole gate policy. The first route in list order that
+   * matches a request decides which permit Type its approval is asked under;
+   * a request no route matches is allowed with nothing recorded. `routes: []`
+   * holds nothing. A list the provisioning directory declares refuses this
+   * with 409 `PROVISIONING_MANAGED`.
+   */
+  setGatePolicy(params: SetGatePolicyParams & { orgId?: string }, options?: RequestOptions): Promise<GatePolicy> {
+    const { orgId, ...body } = params;
+    return this.http.put<GatePolicy>('/v1/admin/gate/policy', body, options, orgId === undefined ? undefined : { orgId });
   }
 
   /** Get an org's configuration. */

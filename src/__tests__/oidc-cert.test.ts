@@ -27,6 +27,8 @@ interface Exchange {
  */
 function fakeServer(opts: {
   lifetimeMs?: number;
+  /** How long before the mint the cert's validity starts, as `cert.issuedAt` then reads. The cert JWS then carries `iat`. */
+  validFromLeadMs?: number;
   respond?: (req: { url: string; init: RequestInit; bearer: string | undefined }) => Response;
   exchange?: (n: number) => Response | undefined;
 } = {}) {
@@ -38,10 +40,14 @@ function fakeServer(opts: {
       exchanges.push({ body: JSON.parse(init.body as string) });
       const override = opts.exchange?.(exchanges.length);
       if (override) return override;
-      const issuedAt = new Date(Date.now());
+      // A Server that starts validity before the mint serves that start as
+      // `issuedAt` and signs the mint itself as the JWS `iat`.
+      const minted = Date.now();
+      const issuedAt = new Date(minted - (opts.validFromLeadMs ?? 0));
+      const claims = Buffer.from(JSON.stringify({ iat: minted / 1000, nbf: issuedAt.getTime() / 1000, exp: (minted + lifetime) / 1000 })).toString('base64url');
       return json(201, {
-        cert: { id: `c${exchanges.length}`, issuedAt: issuedAt.toISOString(), expiresAt: new Date(issuedAt.getTime() + lifetime).toISOString() },
-        certJws: `cert-${exchanges.length}`,
+        cert: { id: `c${exchanges.length}`, issuedAt: issuedAt.toISOString(), expiresAt: new Date(minted + lifetime).toISOString() },
+        certJws: opts.validFromLeadMs === undefined ? `cert-${exchanges.length}` : `h.${claims}.s${exchanges.length}`,
         nextSteps: [],
       });
     }
@@ -227,6 +233,21 @@ describe('oidcCertCredential', () => {
     await c.auth.getMe();
     expect(server.exchanges).toHaveLength(1);
     vi.setSystemTime(new Date('2026-09-18T00:01:30Z'));
+    await c.auth.getMe();
+    expect(server.exchanges).toHaveLength(2);
+  });
+
+  it('times the cert from its mint, not from a validity that starts before it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-18T00:00:00Z'));
+    // 100 s from the mint, valid from 30 s before it: issuedAt to expiresAt is 130 s.
+    const server = fakeServer({ lifetimeMs: 100_000, validFromLeadMs: 30_000 });
+    const c = client(server.fetch, oidcCertCredential({ getOidcToken: tokenSource(), refreshFraction: 1 }));
+    await c.auth.getMe();
+    vi.setSystemTime(new Date('2026-09-18T00:01:39Z'));
+    await c.auth.getMe();
+    expect(server.exchanges).toHaveLength(1);
+    vi.setSystemTime(new Date('2026-09-18T00:01:40Z'));
     await c.auth.getMe();
     expect(server.exchanges).toHaveLength(2);
   });

@@ -65,6 +65,13 @@ describe('critical routes exist in the current API spec', () => {
     ['GET', '/v1/records/{id}'],
     ['POST', '/v1/records/{id}/transition'],
     ['POST', '/v1/records/{id}/accept'],
+    ['POST', '/v1/records/{id}/approve'],
+    ['POST', '/v1/records/{id}/deny'],
+    ['POST', '/v1/records/{id}/revoke'],
+    ['POST', '/v1/records/{id}/redeem'],
+    ['GET', '/v1/records/{id}/permit-evidence'],
+    ['GET', '/v1/admin/gate/policy'],
+    ['PUT', '/v1/admin/gate/policy'],
     ['POST', '/v1/records/{id}/reject'],
     ['POST', '/v1/records/{id}/verdict'],
     ['POST', '/v1/records/{recordId}/completions'],
@@ -264,6 +271,10 @@ describe('body-field contracts on critical POST routes', () => {
     for (const field of ['recordType', 'attestation', 'attestedBy']) {
       expect(route!.requiredFields).toContain(field);
     }
+  });
+
+  it('POST /v1/records/{id}/redeem requires actionDigest and requestId', () => {
+    expect(routeMap.get('POST /v1/records/{id}/redeem')!.requiredFields).toEqual(['actionDigest', 'requestId']);
   });
 
   it('POST /v1/records/bulk supports per-item idempotencyKey', () => {
