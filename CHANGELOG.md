@@ -23,7 +23,7 @@ Permits, on a Server that serves them (`GET /lifecycle` lists `PENDING_APPROVAL`
 
 - `AGLedger-On-Behalf-Of` is sent on `approve`, `deny`, `revoke` and `redeem`. The SDK raised `ConfigurationError` for a delegation on those four routes, which the Server accepts it on.
 - An OIDC cert is refreshed on time against a Server that starts the cert's validity before its mint. The refresh point was measured from `cert.issuedAt`, which such a Server sets 30 seconds before the mint, so the SDK counted 30 seconds more lifetime than the cert had; with `refreshFraction` near 1 a request could go out on an expired cert and cost a 401 and a second exchange. The lifetime is now measured from the `iat` the cert signs.
-- Identifier fields in a request body go out in lowercase. A Server that refuses a UUID in a JSON body unless it is lowercase answered 400 to `records.batchGet([id.toUpperCase()])` and the like; `criteria`, `metadata` and every other caller value are sent as given.
+- Identifier fields in a request body go out in lowercase. A Server that refuses a UUID in a JSON body unless it is lowercase answered 400 to `records.batchGet([id.toUpperCase()])` and the like, the `agentId` of an OIDC cert exchange included; `criteria`, `metadata` and every other caller value are sent as given.
 - `RECORD_TRANSITIONS`, `getValidTransitions` and `canTransitionTo` follow the graph `GET /lifecycle` serves: a performer's decline takes `CREATED`, `ACTIVE` and `REVISION_REQUESTED` to `REJECTED`, `FAILED` can be cancelled, and a dispute can take `FULFILLED` and `REMEDIATED` to `FAILED`.
 
 ### Changed

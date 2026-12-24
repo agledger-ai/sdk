@@ -186,6 +186,12 @@ describe('oidcCertCredential', () => {
     expect(() => oidcCertCredential({ getOidcToken: tokenSource(), keyAlgorithm: 'Ed25519' as never })).toThrow(ConfigurationError);
   });
 
+  it('sends agentId in lowercase, the spelling the Server takes in a body', async () => {
+    const server = fakeServer();
+    await client(server.fetch, oidcCertCredential({ getOidcToken: tokenSource(), agentId: '01A0B338-29A7-7FCF-B03D-AB26C1145356' })).auth.getMe();
+    expect(server.exchanges[0]!.body.agentId).toBe('01a0b338-29a7-7fcf-b03d-ab26c1145356');
+  });
+
   it('omits agentId when none is given', async () => {
     const server = fakeServer();
     await client(server.fetch, oidcCertCredential({ getOidcToken: tokenSource() })).auth.getMe();

@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import type { ApiErrorResponse, BearerCredential, BearerTokenContext, IssueEphemeralCertResult } from '../types.js';
 import { AgledgerApiError, ConfigurationError, ConnectionError } from '../errors.js';
+import { withLowercaseIds } from '../body-uuids.js';
 
 /** Domain-separation prefix the Server verifies a cert proof-of-possession under. */
 const POP_CONTEXT = 'agledger.oidc.cert.v1\n';
@@ -173,7 +174,9 @@ export function oidcCertCredential(options: OidcCertCredentialOptions): OidcCert
     const token = oidcToken.trim();
     const sub = subjectOf(token);
     const proofOfPossession = signAgent(`${POP_CONTEXT}${sub}`);
-    const body = JSON.stringify({ oidcToken: token, publicKeyJwk, proofOfPossession, ...(agentId ? { agentId } : {}) });
+    const body = JSON.stringify(
+      withLowercaseIds('POST', '/v1/auth/oidc/cert', { oidcToken: token, publicKeyJwk, proofOfPossession, ...(agentId ? { agentId } : {}) }),
+    );
 
     const url = `${ctx.baseUrl}/v1/auth/oidc/cert`;
     let response: Response;
