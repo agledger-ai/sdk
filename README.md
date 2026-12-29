@@ -1159,8 +1159,8 @@ Report `evidence.verdict` for a permit: it is `failed` when any check fails,
 on a chain whose signatures verify under your pin too, and the chain's verdict
 otherwise (an unmet pin reads `unanchored`, with `overall: 'unproven'`).
 `status` is set when the export's end is held, by `expectedEntryCount` (a
-count you hold from the Server; the export's own `totalEntries` is unsigned) or by an
-embedded checkpoint that signs the last entry, or when an entry ended the
+count you hold from the Server, which the export meets; the export's own
+`totalEntries` is unsigned and its checkpoint is a floor), or when an entry ended the
 permit. A chain cut from its end still verifies entry by entry, so without
 either `status` is `null` and `lastEntryStatus` is the last one the export
 holds.

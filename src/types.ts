@@ -620,7 +620,11 @@ export interface SchemaTemplate {
     description: string;
     recordSchema: Record<string, unknown>;
     completionSchema: Record<string, unknown>;
+    /** Who renders the verdict on Records of the Type. Present when the source Type declares one. */
+    defaultGateMode?: GateMode;
     fieldMappings: SchemaFieldMapping[];
+    /** The approval terms of a permit Type. Present when the source Type's lifecycle is `permit`. */
+    approval?: SchemaApproval;
   };
 }
 
@@ -759,8 +763,9 @@ export interface SchemaPreviewError {
 /** Result of diffing two schema versions. */
 export interface SchemaDiffResult {
   type: RecordType;
-  from: { version: number; createdAt: string; status: string };
-  to: { version: number; createdAt: string; status: string };
+  /** `approval` is present on a version of a permit Type: its approval terms at that version. */
+  from: { version: number; createdAt: string; status: string; approval?: SchemaApproval };
+  to: { version: number; createdAt: string; status: string; approval?: SchemaApproval };
   record: { changes: SchemaDiffChange[] };
   completion: { changes: SchemaDiffChange[] };
   overallCompatibility: { backward: boolean; forward: boolean };

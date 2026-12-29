@@ -618,9 +618,8 @@ export function verifyExport(
  * that is not a permit's.
  *
  * Report `verdict`: `failed` when any check fails, on a chain that verifies
- * too, and the chain's verdict otherwise. `status` is set when
- * `expectedEntryCount` or a verified embedded checkpoint holds the export's
- * last entry, or an entry ended the permit; `lastEntryStatus` is what the
+ * too, and the chain's verdict otherwise. `status` is set when the export
+ * meets the `expectedEntryCount` given, or an entry ended the permit; `lastEntryStatus` is what the
  * last entry held sets.
  *
  * @example

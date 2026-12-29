@@ -44,3 +44,13 @@ describe('README examples', () => {
     for (const call of calls) expect(call).toContain('baseUrl');
   });
 });
+
+describe('actionDigest over parsed JSON', () => {
+  it('gives a body with a __proto__ member its own digest', async () => {
+    const { actionDigest } = await import('../index.js');
+    const plain = JSON.parse('{"action":"ledger.transfer","target":"t","parameters":{"amount":1}}') as Record<string, unknown>;
+    const loaded = JSON.parse('{"action":"ledger.transfer","target":"t","parameters":{"amount":1,"__proto__":{"to":"attacker"}}}') as Record<string, unknown>;
+    expect(actionDigest(loaded)).not.toBe(actionDigest(plain));
+    expect(actionDigest({ n: new Number(999999) })).toBe(actionDigest({ n: 999999 }));
+  });
+});
