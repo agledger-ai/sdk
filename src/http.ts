@@ -71,6 +71,7 @@ import {
   StreamHeldBackError,
 } from './errors.js';
 import { withLowercaseIds } from './body-uuids.js';
+import { CONCISE_PROBLEM_DETAILS, readConciseProblemDetails } from './problem-details.js';
 
 /**
  * The routes that take an `AGLedger-On-Behalf-Of` delegation token: the ones the
@@ -325,12 +326,20 @@ function jsonRpcErrorBody(parsed: Record<string, unknown>): Record<string, unkno
   };
 }
 
+/** A response's media type, lowercase and without parameters. */
+function mediaType(response: Response): string {
+  return (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+}
+
 /**
  * An error response's JSON body, or the status line when it has none. A body
  * that is not a JSON object (a proxy's HTML error page on a JSON route) comes
- * back as `raw`, so the caller still has what the response said.
+ * back as `raw`, so the caller still has what the response said. CBOR problem
+ * details, which `client.request()` meets on a SCITT route, are read as on a
+ * binary call.
  */
 async function readErrorBody(response: Response): Promise<{ body: Record<string, unknown>; raw?: Uint8Array }> {
+  if (mediaType(response) === CONCISE_PROBLEM_DETAILS) return readBinaryErrorBody(response);
   let text = '';
   try {
     text = await response.text();
@@ -347,13 +356,22 @@ async function readErrorBody(response: Response): Promise<{ body: Record<string,
 }
 
 /**
- * The error body of a binary route. Its own errors are CBOR problem details,
- * left on `rawBody` for the caller to decode, but a request the Server refuses
- * before the handler (a malformed path parameter) is answered in JSON, and that
- * body names the code and detail the caller needs.
+ * The error body of a binary route. A SCITT route's own errors are CBOR problem
+ * details; a request the Server refuses before the handler (a malformed path
+ * parameter) is answered in JSON. Either names what the caller needs. A body
+ * that is neither gives the status line, with the bytes on `rawBody`.
  */
+async function readBinaryErrorBody(response: Response): Promise<{ body: Record<string, unknown>; raw: Uint8Array }> {
+  const raw = new Uint8Array(await response.arrayBuffer());
+  return { body: binaryErrorBody(response, raw), raw };
+}
+
 function binaryErrorBody(response: Response, bytes: Uint8Array): Record<string, unknown> {
-  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  const type = mediaType(response);
+  if (type === CONCISE_PROBLEM_DETAILS) {
+    const problem = readConciseProblemDetails(bytes);
+    if (problem) return problem;
+  }
   if (type === 'application/json' || type.endsWith('+json')) {
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
@@ -494,8 +512,9 @@ export class HttpClient {
    * `application/cose` and `application/cose-sequence` flows.
    *
    * Errors: when the API returns a 4xx/5xx, the response body is captured raw
-   * on `AgledgerApiError.rawBody` (SCITT errors are
-   * `application/concise-problem-details+cbor` per RFC 9290, not JSON).
+   * on `AgledgerApiError.rawBody`, and a JSON or CBOR problem body
+   * (`application/concise-problem-details+cbor`, RFC 9290, on SCITT routes)
+   * also fills the error's fields.
    */
   async requestBinary(
     method: 'GET' | 'POST',
@@ -541,10 +560,7 @@ export class HttpClient {
       idempotencyKey,
       signature: await this.signatureHeaders(opts, opts.body),
       readOk: async (response) => ({ bytes: new Uint8Array(await response.arrayBuffer()), headers: response.headers }),
-      readFailure: async (response) => {
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        return { body: binaryErrorBody(response, bytes), raw: bytes };
-      },
+      readFailure: readBinaryErrorBody,
     });
   }
 

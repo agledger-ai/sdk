@@ -11,16 +11,21 @@ Permits, on a Server that serves them (`GET /lifecycle` lists `PENDING_APPROVAL`
 ### Added
 
 - Permits: `records.approve(id, note?)`, `records.deny(id, reason?)`, `records.revoke(id, reason?)`, `records.redeem(id, { actionDigest, requestId })` and `records.getPermitEvidence(id)`. A permit is a Record of a Type whose `lifecycle` is `permit`: an action proposed before it runs, an approver's signed decision, and each use of the approval.
-- `actionDigest(criteria)`, from the package root and from `@agledger/sdk/verify`: the SHA-256 over the RFC 8785 canonical form of an action's `criteria`, the value `redeem` sends and the Server stores.
-- `verifyPermitEvidence(exportData, options)` and `isPermitExport` in `@agledger/sdk/verify`: the permit evidence checks, offline, over a permit's audit export.
+- `actionDigest(criteria)`, from the package root and from `@agledger/sdk/verify`: the SHA-256 over the RFC 8785 canonical form of an action's `criteria`, the value `redeem` sends and the Server stores. It hashes what `JSON.stringify` sends (a `Date` as its ISO string) and throws on a value JSON would send as something else: `NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`.
+- `verifyPermitEvidence(exportData, options)` and `isPermitExport` in `@agledger/sdk/verify`: the permit evidence checks, offline, over a permit's audit export. The evidence carries its own `verdict` (`failed` when any check fails, on a chain that verifies too) and gives `status` only when `expectedEntryCount` or a verified embedded checkpoint holds the export's last entry, or an entry ended the permit.
 - `admin.getGatePolicy()` and `admin.setGatePolicy({ routes })`: the ordered list of requests an API gateway holds for approval.
 - `records.search()` and `records.counts()` take `actionDigest` and `awaitingActor: 'approver'` (the approver's queue).
 - Types: the statuses `PENDING_APPROVAL`, `APPROVED`, `REDEEMED`, `DENIED` and `REVOKED`; `RecordRow.actionDigest` and `nextActions`; `requestedBy` as `{ subject, issuer?, agentId? }`; `lifecycle` and `approval` on a Type; the five `record.permit_*` event types; `PermitRedemption`, `PermitEvidenceReport`, `GatePolicy` and their parts.
 - The scopes `permits:approve` and `permits:redeem`, and the scope profiles `agent-approver` and `agent-checker`. `admin-standard` holds both scopes, as the Server's does.
-- `callerAgentId` on an org-read log entry, `gatePolicies` on a provisioning reload result, `cooldownSeconds` on an error body, and the break reasons `actor_drift`, `leaf_actor_drift` and `leaf_context_drift`.
+- `callerAgentId` on an org-read log entry, `gatePolicies` on a provisioning reload result, `cooldownSeconds` on an API error and its body, and the break reasons `actor_drift`, `leaf_actor_drift` and `leaf_context_drift`.
+- `lifecycle` and `approval` on `SchemaListItem`, `requestedBy` on `SchemaQuickStart`, and `gatePolicies` in `ProvisioningStatus.managed`, which the Server serves.
+- `subjectAllowlistAdd` and `subjectAllowlistRemove` on `admin.trustedIssuers.update()`, which change single subjects of the list the row holds, so concurrent edits all land.
+- `FederationLegErrorReason` names `ack_signature_invalid` (a peer answered with a signature that is absent or does not verify), and `SignalRelayResult.reason` names `same_state` (the peer already holds the signal).
 
 ### Fixed
 
+- An error on a SCITT route carries the Server's `title`, `detail` and `type`, decoded from its CBOR problem details (RFC 9290). The error read only the HTTP status text, with the bytes on `rawBody`, where they still are.
+- `AdminRecordSummary.gateMode` is nullable: a notarize-only Record, a permit and a Record projected from a federation peer read null.
 - `AGLedger-On-Behalf-Of` is sent on `approve`, `deny`, `revoke` and `redeem`. The SDK raised `ConfigurationError` for a delegation on those four routes, which the Server accepts it on.
 - An OIDC cert is refreshed on time against a Server that starts the cert's validity before its mint. The refresh point was measured from `cert.issuedAt`, which such a Server sets 30 seconds before the mint, so the SDK counted 30 seconds more lifetime than the cert had; with `refreshFraction` near 1 a request could go out on an expired cert and cost a 401 and a second exchange. The lifetime is now measured from the `iat` the cert signs.
 - Identifier fields in a request body go out in lowercase. A Server that refuses a UUID in a JSON body unless it is lowercase answered 400 to `records.batchGet([id.toUpperCase()])` and the like, the `agentId` of an OIDC cert exchange included; `criteria`, `metadata` and every other caller value are sent as given.

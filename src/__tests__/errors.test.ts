@@ -104,6 +104,19 @@ describe('AgledgerApiError classifier methods', () => {
       expect(refused.validTransitions).toEqual(['DISPUTED']);
     });
 
+    it('forwards cooldownSeconds on a permit asked for again too soon after its denial', () => {
+      const err = new UnprocessableError({
+        detail: 'An approver denied this request',
+        reason: 'permit_denied_recently',
+        cooldownSeconds: 540,
+        existingId: '0199a8f0-0000-7000-8000-000000000001',
+        retryable: false,
+      });
+      expect(err.cooldownSeconds).toBe(540);
+      expect(err.existingId).toBe('0199a8f0-0000-7000-8000-000000000001');
+      expect(new UnprocessableError({ detail: 'No' }).cooldownSeconds).toBeUndefined();
+    });
+
     it('leaves them undefined when the body omits them', () => {
       const err = new ValidationError({ detail: 'Bad input' });
       expect(err.reason).toBeUndefined();

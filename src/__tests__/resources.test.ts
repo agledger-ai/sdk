@@ -1964,6 +1964,8 @@ describe('fleet capabilities, reference lookups, trusted issuers and rate-limit 
     await client.admin.trustedIssuers.update('ti-1', { managedBy: null, subjectAllowlist: null });
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ jtiSingleUse: true, subjectAllowlist: ['svc-a'] });
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ managedBy: null, subjectAllowlist: null });
+    await client.admin.trustedIssuers.update('ti-1', { subjectAllowlistAdd: ['svc-b'], subjectAllowlistRemove: ['svc-a'] });
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ subjectAllowlistAdd: ['svc-b'], subjectAllowlistRemove: ['svc-a'] });
   });
 
   it('exempts an owner with no request body', async () => {

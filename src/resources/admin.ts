@@ -252,7 +252,11 @@ export class AdminTrustedIssuersResource {
     return this.http.get<TrustedIssuer>(path`/v1/admin/trusted-issuers/${id}`, undefined, options);
   }
 
-  /** Merge-update a trusted issuer (PATCH semantics). */
+  /**
+   * Merge-update a trusted issuer (PATCH semantics). An array sent here
+   * replaces the stored one; `subjectAllowlistAdd` and `subjectAllowlistRemove`
+   * change single subjects of the stored list instead.
+   */
   update(id: string, params: UpdateTrustedIssuerParams, options?: RequestOptions): Promise<TrustedIssuer> {
     return this.http.patch<TrustedIssuer>(path`/v1/admin/trusted-issuers/${id}`, params, options);
   }
@@ -379,7 +383,12 @@ export class AdminResource {
     return this.http.getPage<AdminAgent>('/v1/admin/agents', params as Record<string, unknown>, options);
   }
 
-  /** Create a new agent. Returns the agent resource (flat object). */
+  /**
+   * Create a new agent. Returns the agent resource (flat object). A
+   * `displayName` in use within the org is a 409 whose `existingId` is the
+   * agent holding it; `recoveryHint` says whether to use that agent or to send
+   * another name.
+   */
   createAgent(params: CreateAgentParams, options?: RequestOptions): Promise<CreateAgentResult> {
     return this.http.post<CreateAgentResult>('/v1/admin/agents', params, options);
   }

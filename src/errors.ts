@@ -50,8 +50,9 @@ export class ConfigurationError extends AgledgerError {
  * `detail`, the one human-readable field, falling back to `title`. The parsed
  * body itself is `body`, so a field this class does not name is still
  * readable (`err.body.someNewField`); `rawBody` holds the bytes of any
- * body that is not a JSON object: CBOR problem details on a binary route, or
- * a proxy's HTML error page on a JSON one.
+ * body that is not a JSON object: CBOR problem details on a SCITT route
+ * (`title`, `detail` and `type` are decoded from them), or a proxy's HTML
+ * error page on a JSON one.
  *
  * Key properties for consumers:
  * - `type`: RFC 9457 problem URI (e.g. `/problems/ambiguous-publisher`). Branch on this, not on prose.
@@ -65,7 +66,7 @@ export class ConfigurationError extends AgledgerError {
  * - `recoveryHint`: machine-readable recovery guidance (e.g. on 422 INVALID_ACTION)
  * - `reason` / `currentState` / `allowedActions`: the refusal's reason code, the state it found, and what is allowed now
  * - `validTransitions`: targets reachable now, on a 422 refusal (a Record's display states, or a dispute's statuses)
- * - `existingId`: the row a 409 collided with (e.g. TRUSTED_ISSUER_EXISTS)
+ * - `existingId`: the row a 409 collided with (e.g. TRUSTED_ISSUER_EXISTS), or the permit a 422 names
  * - `refreshUrl`: concrete GET URL to re-fetch state (e.g. on 422 INVALID_ACTION)
  * - `validationErrors`: field-level validation details (for 400/422)
  * - `requiredFields` / `optionalFields` / `examplePayload` / `schemaUrl` / `recordType`: the
@@ -75,6 +76,7 @@ export class ConfigurationError extends AgledgerError {
  * - `inapplicableFields`: the fields a 422 `notarize_only_field` refused on a notarize-only create
  * - `retryAfter`: milliseconds the Server or a proxy asked the client to wait, from the
  *   `Retry-After` header on any status (a 429 body's `retryAfterSeconds` fills it too)
+ * - `cooldownSeconds`: how long a 422 `permit_denied_recently` still refuses the same permit request
  */
 export class AgledgerApiError extends AgledgerError {
   readonly status: number;
@@ -145,8 +147,9 @@ export class AgledgerApiError extends AgledgerError {
    * `CHAIN_REWIND_DETECTED`, `VAULT_SCAN_IN_FLIGHT`, `AGENT_NAME_IN_USE`,
    * `TRUSTED_ISSUER_EXISTS`, `KEY_ALREADY_ROTATED`, `IDEMPOTENCY_KEY_IN_FLIGHT`,
    * `IDEMPOTENT_WRITE_COMMITTED` or `GATE_PASS_IN_FLIGHT`. Not every 409 names
-   * one (a duplicate agent `displayName` answers `error: CONFLICT` with no
-   * `reason` today), so branch on `code` first and on `reason` when present.
+   * one (a duplicate agent `displayName` answers `error: CONFLICT` with
+   * `existingId` and no `reason`), so branch on `code` first and on `reason`
+   * when present.
    *
    * The 409 reasons that carry `retryable: true` are retried by the SDK itself,
    * after the `Retry-After` the Server named: `IDEMPOTENCY_KEY_IN_FLIGHT` (an
@@ -183,8 +186,11 @@ export class AgledgerApiError extends AgledgerError {
 
   /**
    * ID of the row already holding the unique key this request collided with.
-   * Present on 409 `TRUSTED_ISSUER_EXISTS`: read or PATCH that row rather than
-   * creating another.
+   * Present on 409 `TRUSTED_ISSUER_EXISTS` (read or PATCH that row rather than
+   * creating another), on the 409 of an agent created under a display name in
+   * use (the agent holding it; `recoveryHint` says whether it can be used), and
+   * on a 422 that names an existing permit (`permit_denied_recently`,
+   * `permit_live_under_other_type`).
    */
   readonly existingId?: string;
 
@@ -296,6 +302,13 @@ export class AgledgerApiError extends AgledgerError {
   readonly retryAfter: number | null;
 
   /**
+   * On a 422 whose `reason` is `permit_denied_recently`: the seconds for which
+   * the same permit request is still refused after its denial. The refusal is
+   * not retryable, so this is not a wait after which to resend.
+   */
+  readonly cooldownSeconds?: number;
+
+  /**
    * The error body as the Server sent it, parsed, every field included.
    * Everything this class names is a typed view onto it; read this for a
    * field the view does not name yet.
@@ -304,8 +317,8 @@ export class AgledgerApiError extends AgledgerError {
 
   /**
    * The response body's bytes, when it was not a JSON object. On a binary
-   * endpoint (`application/cose`, `application/concise-problem-details+cbor`)
-   * every error sets it; decode SCITT problem details (RFC 9290) with `cborg`.
+   * endpoint (the SCITT and attestation routes) every error sets it; the CBOR
+   * problem details (RFC 9290) of a SCITT route are also decoded onto `body`.
    * On a JSON route it is set when something in front of the Server answered
    * instead (a load balancer's 502 page): `new TextDecoder().decode(err.rawBody)`
    * reads it, and `body` is then only the status line.
@@ -378,6 +391,7 @@ export class AgledgerApiError extends AgledgerError {
     this.registryVersion = body.registryVersion;
     this.pinnedRecords = body.pinnedRecords;
     this.unattributableRecords = body.unattributableRecords;
+    this.cooldownSeconds = body.cooldownSeconds;
   }
 
   /** Whether this error is retryable (429, 5xx, network errors). Delegates to the `retryable` property. */

@@ -23,8 +23,9 @@ import type {
  *
  * Wire types are `application/cose` for entries and `application/cose-key-set`
  * for keys. 4xx / 5xx return `application/concise-problem-details+cbor`
- * (RFC 9290): NOT JSON. The error body is captured on
- * `AgledgerApiError.rawBody` for the caller to decode.
+ * (RFC 9290), which the SDK decodes: `title`, `detail` and `type` on
+ * the `AgledgerApiError` are the Server's, `code` is `'unknown'` (these bodies
+ * carry no code; branch on `type`), and `rawBody` holds the bytes.
  */
 export class ScittResource {
   readonly entries: ScittEntriesResource;

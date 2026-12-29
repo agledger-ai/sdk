@@ -1146,8 +1146,30 @@ describe('binary routes: the error body the Server sent', () => {
     expect(err.rawBody).toEqual(bytes);
   });
 
-  it('leaves a CBOR problem body on rawBody and takes the status text', async () => {
-    const bytes = new Uint8Array([0xa2, 0x20, 0x69, ...new TextEncoder().encode('Not Found'), 0x21, 0x61, 0x78]);
+  // The body the Server answers to one zero byte on POST /v1/scitt/entries.
+  const SCITT_PROBLEM =
+    'oyBrQmFkIFJlcXVlc3QheDlib2R5IGNvdWxkIG5vdCBiZSBkZWNvZGVkIGFzIGEgdGFnZ2VkIENPU0VfU2lnbjEgZW52ZWxvcGUjeBwvcHJvYmxlbXMvc2NyYXBpLWJhZC1yZXF1ZXN0';
+
+  it.each(['binary call', 'JSON call'])('decodes the CBOR problem body of a SCITT route (%s)', async (via) => {
+    const bytes = new Uint8Array(Buffer.from(SCITT_PROBLEM, 'base64'));
+    const fetchFn = binaryFetch(400, 'Bad Request', 'application/concise-problem-details+cbor', bytes);
+    const http = createClient(fetchFn as never);
+    const call = via === 'binary call'
+      ? http.requestBinary('POST', '/v1/scitt/entries', { body: new Uint8Array([0]), contentType: 'application/cose' })
+      : http.post('/v1/scitt/entries', {});
+    const err = (await call.catch((e: unknown) => e)) as ValidationError;
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err.title).toBe('Bad Request');
+    expect(err.detail).toBe('body could not be decoded as a tagged COSE_Sign1 envelope');
+    expect(err.message).toBe(err.detail);
+    expect(err.type).toBe('/problems/scrapi-bad-request');
+    expect(err.code).toBe('unknown');
+    expect(err.body).toMatchObject({ title: err.title, detail: err.detail, type: err.type });
+    expect(err.rawBody).toEqual(bytes);
+  });
+
+  it('falls back to the status text on CBOR it cannot read, with the bytes on rawBody', async () => {
+    const bytes = new Uint8Array([0xa2, 0x20, 0x69, 0x4e]);
     const fetchFn = binaryFetch(404, 'Not Found', 'application/concise-problem-details+cbor', bytes);
     const err = (await createClient(fetchFn as never)
       .requestBinary('GET', '/v1/scitt/entries/00000000-0000-0000-0000-000000000000')

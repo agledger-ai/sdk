@@ -386,6 +386,7 @@ try {
     console.log(err.refreshUrl);     // "/v1/records/<the record id>"
     console.log(err.currentState);   // the state the Record was in
     console.log(err.allowedActions); // what it accepts right now
+    console.log(err.cooldownSeconds); // on `permit_denied_recently`: how long the same request is still refused
   } else if (err instanceof AgledgerApiError) {
     console.log(err.status);           // HTTP status
     console.log(err.code);             // Machine-readable code
@@ -1030,9 +1031,9 @@ const keys = await client.scitt.keys.list();
 ```
 
 Wire format is binary `application/cose`. The Server's own errors here are RFC
-9290 CBOR problem details, left on `AgledgerApiError.rawBody` for you to decode
-(`err.code` is `'unknown'` and `err.message` the HTTP status text). A
-request refused before the handler, such as a malformed entry id, is answered
+9290 CBOR problem details, which the SDK decodes: `err.message`, `err.title` and
+`err.type` are the Server's, and the bytes stay on `err.rawBody`. They carry no
+code (`err.code` is `'unknown'`), so branch on `err.type`. A request refused before the handler, such as a malformed entry id, is answered
 in JSON and maps like any other error, `code` and `detail` included.
 
 ## Predicate Schemas
@@ -1088,8 +1089,9 @@ runs. Every step is a signed entry on the permit's chain.
 ```ts
 import { AgledgerClient, actionDigest } from '@agledger/sdk';
 
-const checker = new AgledgerClient({ apiKey: process.env.AGLEDGER_CHECKER_KEY! });   // scope profile agent-checker
-const approver = new AgledgerClient({ apiKey: process.env.AGLEDGER_APPROVER_KEY! }); // scope profile agent-approver
+const baseUrl = process.env.AGLEDGER_API_URL!;
+const checker = new AgledgerClient({ apiKey: process.env.AGLEDGER_CHECKER_KEY!, baseUrl });   // scope profile agent-checker
+const approver = new AgledgerClient({ apiKey: process.env.AGLEDGER_APPROVER_KEY!, baseUrl }); // scope profile agent-approver
 
 const criteria = {
   action: 'payments.refund',
@@ -1124,7 +1126,10 @@ console.log(use.redemptionNumber, use.redemptionsRemaining, use.status);
 canonical form of `criteria`, which is what the Server stores as the permit's
 `actionDigest`. Compute it from the action you are about to run: a redeem whose
 digest differs from the approved one is refused, so an approval covers exactly
-the action the approver read. `records.search({ actionDigest, status: 'APPROVED' })`
+the action the approver read. The digest is taken over what `JSON.stringify`
+sends, so a `Date` hashes as its ISO string, and a value JSON would send as
+something else (`NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`) throws a
+`TypeError` naming the member. `records.search({ actionDigest, status: 'APPROVED' })`
 finds an approval that already covers an action.
 
 A permit Type declares `approval`: how long a request waits for a decision
@@ -1143,9 +1148,22 @@ checks run offline over the permit's audit export:
 import { verifyPermitEvidence } from '@agledger/sdk/verify';
 
 const exported = await client.records.getAuditExport(permit.id);
-const evidence = verifyPermitEvidence(exported);
-console.log(evidence?.overall, evidence?.decision.outcome, evidence?.redemptions.length);
+const evidence = verifyPermitEvidence(exported, {
+  trustAnchors: ['sha256:<SPKI digest of the vault key>'],
+  expectedEntryCount: 3, // the entry count you hold for this record from the Server, not the export's own
+});
+console.log(evidence?.verdict, evidence?.status, evidence?.decision.outcome, evidence?.redemptions.length);
 ```
+
+Report `evidence.verdict` for a permit: it is `failed` when any check fails,
+on a chain whose signatures verify under your pin too, and the chain's verdict
+otherwise (an unmet pin reads `unanchored`, with `overall: 'unproven'`).
+`status` is set when the export's end is held, by `expectedEntryCount` (a
+count you hold from the Server; the export's own `totalEntries` is unsigned) or by an
+embedded checkpoint that signs the last entry, or when an entry ended the
+permit. A chain cut from its end still verifies entry by entry, so without
+either `status` is `null` and `lastEntryStatus` is the last one the export
+holds.
 
 An API gateway can ask the Server whether a request needs an approval before
 forwarding it. Which requests it holds is the org's gate policy:

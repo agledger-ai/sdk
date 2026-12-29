@@ -352,12 +352,20 @@ export interface SchemaListItem {
   /** Owning org id, or null for platform-bundled types. Present only on platform-key reads without `orgId`. */
   orgId?: string | null;
   /**
-   * Lifecycle discriminator: `auto` or `principal` for a gated type,
-   * `null` for notarize-only / no-default-gate. Mirrors `defaultGateMode` on
-   * `schemas.get(type)` so a row alone distinguishes a gated type from a
-   * notarize-only one without a per-type GET.
+   * The gate mode the type declares for Records that omit `gateMode`, or
+   * `null` when it declares none, which a gated type may too. Mirrors
+   * `defaultGateMode` on `schemas.get(type)`; {@link lifecycle} says whether
+   * the type is gated.
    */
   defaultGateMode?: GateMode | null;
+  /**
+   * What Records of this type do: `notarize` (terminal at RECORDED on create),
+   * `gated` (a completion, then a verdict) or `permit` (an action an approver
+   * decides on). Absent from a Server that predates permits.
+   */
+  lifecycle?: SchemaLifecycle;
+  /** The approval terms of a permit type; null on any other. */
+  approval?: SchemaApproval | null;
 }
 
 export interface TypeSchema {
@@ -445,6 +453,12 @@ export interface SchemaQuickStart {
    * the type registers none.
    */
   tolerance?: Record<string, number> | null;
+  /**
+   * Present on permit types only, whose create requires it: the top-level
+   * `requestedBy` of `POST /v1/records`, beside `criteria`. The subject is a
+   * placeholder: replace it with the party you authenticated.
+   */
+  requestedBy?: PermitRequester;
   /**
    * Present on types with a completion phase: the top-level `POST /v1/records`
    * fields (such as `deadline`) that belong beside `criteria`, not inside it,
@@ -1112,10 +1126,17 @@ export type PermitAction = 'approve' | 'deny' | 'revoke' | 'redeem';
  * approver whose identity matches it cannot approve.
  */
 export interface PermitRequester {
-  /** The requesting party, as the identity provider or gateway that authenticated it names it. */
+  /**
+   * The requesting party, exactly as the token of the identity provider that
+   * authenticated it carries `sub`: the approver check compares it character
+   * for character. A comma-separated list with an empty member, or one name
+   * repeated (a header sent twice), is refused with 422
+   * `reason: permit_requester_named_twice`.
+   */
   subject: string;
   /**
-   * URI of the identity provider `subject` is a name in. Without it, an
+   * URI of the identity provider `subject` is a name in, exactly as its token
+   * carries `iss`. Without it, an
    * approver carrying this `subject` at any issuer is taken to be this party.
    */
   issuer?: string;
@@ -1310,8 +1331,10 @@ export interface RecordRow {
   /**
    * Gate mode: auto (auto-settles against the principal's pre-configured
    * predicates), or principal (Server advisory pass, then the principal renders
-   * accept/reject). Null on a notarize-only Record (status `RECORDED`), which
-   * has no gate.
+   * accept/reject). Null on a notarize-only Record and on a permit, which have
+   * no gate, and on a Record projected from a federation peer
+   * (`federationOrigin` set), whose gate ran on the peer: read
+   * `settlementSignal.reasonCode` there.
    */
   gateMode?: GateMode | null;
   /** EU AI Act risk classification. */
@@ -1326,9 +1349,12 @@ export interface RecordRow {
   acceptanceRespondedAt?: string | null;
   /** Project grouping reference for related Records. */
   projectRef?: string | null;
-  /** Parent Record ID in a delegation chain. */
+  /**
+   * Parent Record ID in a delegation chain. On a Record projected from a
+   * federation peer it is the parent's id as the peer projected it.
+   */
   parentRecordId?: string | null;
-  /** Root Record ID at the top of the delegation chain. */
+  /** Root Record ID at the top of the delegation chain, read from the projection as `parentRecordId` is. */
   rootRecordId?: string | null;
   /** Depth in the delegation chain (0 = root). */
   chainDepth?: number;
@@ -1337,6 +1363,9 @@ export interface RecordRow {
    * (present on single-Record fetch only). Do not read `[0]` as the latest child:
    * for the newest child of a type, use
    * `records.search({ parentRecordId, type })`, which returns newest first.
+   * Children projected from a federation peer appear here and in that search
+   * (for an agent key, those the agent is a party to);
+   * `records.getSubRecords()` walks the local parent link alone.
    */
   childRecordIds?: string[];
   /**
@@ -1500,7 +1529,13 @@ export interface RecordRow {
   latestCompletionId?: string | null;
   /** Which role the Record is currently awaiting, or null when not blocked on anyone. */
   awaitingActor?: 'principal' | 'performer' | 'system' | 'approver' | (string & {}) | null;
-  /** Terminal-state reason string, or null while non-terminal. */
+  /**
+   * Terminal-state reason string, or null while non-terminal. A FULFILLED
+   * Record projected from a federation peer reads the `reasonCode` of the
+   * SETTLE signal the peer sent, null until that signal arrives. One the peer
+   * fulfilled by overturning a rejection in a dispute gets a RELEASE instead
+   * and stays null: read `settlementSignal.reasonCode` for it.
+   */
   terminalReason?: string | null;
   /** ISO 8601 timestamp when the Record expired, or null. */
   expiredAt?: string | null;
@@ -1724,8 +1759,12 @@ export type FederationLegStatus = 'delivered' | 'failed' | 'pending';
 /**
  * A last delivery error as a word to branch on. `peer_rejected`: the peer
  * refused the message for good. `peer_not_applied`: the peer answered 2xx and
- * did not apply it. `peer_http_error`: the peer answered an error a retry can
- * clear. `peer_inactive`: the peer is revoked or inactive here.
+ * did not apply it, or its 2xx body was not a JSON object.
+ * `ack_signature_invalid`: the peer answered 2xx with a `serverSignature` that
+ * is absent or does not verify under the key registered for it, so the answer
+ * was not acted on and the leg retries; peer again when the peer's federation
+ * key changed since the handshake. `peer_http_error`: the peer answered an
+ * error a retry can clear. `peer_inactive`: the peer is revoked or inactive here.
  * `co_sign_rejected` and `co_sign_failed`: the counter-signature request was
  * refused or could not be made. `co_sign_signature_invalid`: the
  * counter-signature did not verify. `org_deactivated`: the Org was deactivated.
@@ -1733,6 +1772,7 @@ export type FederationLegStatus = 'delivered' | 'failed' | 'pending';
  * `transport_error`: the connection failed.
  */
 export type FederationLegErrorReason =
+  | 'ack_signature_invalid'
   | 'co_sign_failed'
   | 'co_sign_rejected'
   | 'co_sign_signature_invalid'
@@ -2017,7 +2057,7 @@ export interface ListRecordsParams extends CursorListParams {
   to?: string;
   /** Filter to Records with (true) or without (false) an open dispute. */
   hasDispute?: boolean;
-  /** Filter by dispute lifecycle status. */
+  /** Filter by the `disputeStatus` the Record reads. On a Record projected from a federation peer that is the peer's dispute. */
   disputeStatus?: DisputeStatus;
   /** Filter to imported (true) or native (false) Records. */
   imported?: boolean;
@@ -2079,10 +2119,19 @@ export interface RecordFilterParams {
   from?: string;
   to?: string;
   externalTaskId?: string;
+  /**
+   * Children of this Record: those held under it on this Server and, when it
+   * was itself projected from a federation peer, the children that peer
+   * projected (for an agent key, those the agent is directly a party to).
+   */
   parentRecordId?: string;
   correlationId?: string;
   updatedAfter?: string;
   updatedBefore?: string;
+  /**
+   * The gate mode the Record reads. A notarize-only Record, a permit and a
+   * Record projected from a federation peer read null and match neither value.
+   */
   gateMode?: GateMode;
   operatingMode?: OperatingMode;
   /**
@@ -2093,6 +2142,7 @@ export interface RecordFilterParams {
   sharedWithPeer?: string;
   /** Filter to Records with (true) or without (false) an open dispute. */
   hasDispute?: boolean;
+  /** Filter by the `disputeStatus` the Record reads. On a Record projected from a federation peer that is the peer's dispute. */
   disputeStatus?: DisputeStatus;
   /** Filter to imported (true) or native (false) Records. */
   imported?: boolean;
@@ -2431,7 +2481,11 @@ export interface GateStatus {
    * federation projection.
    */
   recommendation?: 'SETTLE' | 'HOLD' | 'RELEASE' | null;
-  /** Whether the Server renders the verdict or a principal does. Null on a notarize-only Record, which has no gate. */
+  /**
+   * Whether the Server renders the verdict or a principal does. Null on a
+   * notarize-only Record, which has no gate, and on a Record projected from a
+   * federation peer, whose gate ran on the peer.
+   */
   gateMode?: 'auto' | 'principal' | null;
   /** Who rendered the standing verdict, or null when none has been. */
   reporterType?: 'system' | 'principal' | 'accessor' | null;
@@ -3280,7 +3334,9 @@ export interface ExportComplianceParams {
     /** Explicit record ids to export (up to 1000), for records that carry no reference tag. Org scope still applies. */
     recordIds?: string[];
     /**
-     * Scope to one delegation tree: the root and all its descendants. Records
+     * Scope to one delegation tree: the root and its descendants held on this
+     * Server and, under a root projected from a federation peer, the records
+     * that peer projected under it. Records
      * in sibling trees joined only by a shared reference are outside it, so
      * use `ref` for a pack that spans actors.
      */
@@ -4310,7 +4366,8 @@ export interface AdminRecordSummary {
   type: string;
   status: RecordStatus;
   operatingMode?: OperatingMode;
-  gateMode?: GateMode;
+  /** Null on a notarize-only Record, a permit and a Record projected from a federation peer, as on `records.get(id)`. */
+  gateMode?: GateMode | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -5386,6 +5443,8 @@ export interface ProvisioningStatus {
     agents?: number;
     webhooks?: number;
     schemas?: number;
+    /** Gate policies the provisioning directory declares, one per org. */
+    gatePolicies?: number;
     /**
      * Rows in `trusted_issuers` managed by provisioning. Zero while the rest
      * of the install is healthy means the trusted-issuers pass read nothing:
@@ -5905,8 +5964,9 @@ export interface ApiErrorResponse {
   jobId?: string;
   /**
    * ID of the row already holding the unique key this request collided with.
-   * Present on 409 `TRUSTED_ISSUER_EXISTS`: read or PATCH that row rather than
-   * creating another.
+   * Present on 409 `TRUSTED_ISSUER_EXISTS` (read or PATCH that row rather than
+   * creating another), on the 409 of an agent created under a display name in
+   * use (the agent holding it), and on a 422 that names an existing permit.
    */
   existingId?: string;
 }
@@ -6043,9 +6103,13 @@ export interface SignalRelayResult {
   /** The receiving Server's signature under its federation key (ML-DSA-87 by default and ES384 on a FIPS-mode Server, as base64url without padding with ES384 as the P1363 `r||s`; lowercase hex under the Ed25519 key a Server before 4.0.0 signed with); an empty string when that Server holds no federation key. */
   serverSignature: string;
   serverTimestamp: string;
-  /** False when the receiving Server acknowledged the signal without applying it; `reason` says why. */
+  /**
+   * True when the receiving Server projected the signal, or already held this
+   * same one (`reason: 'same_state'`), which counts as delivered. False when it
+   * acknowledged the signal without applying it; `reason` says why.
+   */
   applied: boolean;
-  reason?: 'peer_unbound' | 'org_deactivated' | 'superseded' | (string & {});
+  reason?: 'peer_unbound' | 'org_deactivated' | 'superseded' | 'same_state' | (string & {});
   schemaRef?: FederationSchemaRef;
   nextSteps?: NextStep[];
 }
@@ -7769,9 +7833,9 @@ export interface FederationKeyStatement {
 }
 
 /**
- * `GET /.well-known/agledger-federation-keys.json`: the federation signing keys
- * a Server has held, each with its validity window, and the signed statements
- * linking them. A receiver uses it to verify an entry sealed under the
+ * `GET /.well-known/agledger-federation-keys.json`: the federation signing key
+ * a Server holds and the keys before it that signed statements link it to, each
+ * with its validity window, and those statements. A receiver uses it to verify an entry sealed under the
  * publisher's earlier key: pick the key whose window covers the entry's receipt
  * time, then walk successions from it to a key you pinned for that Server.
  */
@@ -7986,6 +8050,24 @@ export interface UpdateTrustedIssuerParams {
   jtiSingleUse?: boolean;
   /** Subjects (`sub`) this row admits; null or omitted admits every subject. */
   subjectAllowlist?: string[] | null;
+  /**
+   * Subjects to add to the list the row holds (1 to 1000). The Server applies
+   * them to the stored list under a row lock, so two callers each adding a
+   * subject both land; `subjectAllowlist` replaces the whole list. A subject
+   * already listed is left as it is. Send this or `subjectAllowlist`, not both.
+   * A row whose list is null admits every subject and answers 422
+   * `currentState: no_subject_allowlist`: start its list with `subjectAllowlist`.
+   */
+  subjectAllowlistAdd?: string[];
+  /**
+   * Subjects to take off the list the row holds (1 to 1000), applied as
+   * {@link subjectAllowlistAdd} is; name a subject in one of the two only. A
+   * subject not listed is ignored. A removal that would empty the list answers
+   * 422 `currentState: subject_allowlist_would_be_empty`. It binds new tokens:
+   * follow it with `admin.trustedIssuers.revokeCerts(id)` to bound certs
+   * already minted.
+   */
+  subjectAllowlistRemove?: string[];
   label?: string | null;
   enabled?: boolean;
   /**
@@ -8776,7 +8858,7 @@ export interface FederationFailedLeg {
   recordId: string;
   peerHubId: string;
   kind: FederationLegKind;
-  /** What the leg carried (a status, a recommendation or a dispute action). */
+  /** What the leg carried: a status as the Record's `status` reads it, a recommendation or a dispute action. */
   carried?: string | null;
   idempotencyKey?: string | null;
   reason?: FederationLegReason | null;
@@ -8808,6 +8890,7 @@ export interface FederationPeerLeg {
   recordId: string;
   kind: FederationLegKind;
   status: FederationLegStatus;
+  /** What the latest dispatch carried: a status as the Record's `status` reads it, a recommendation or a dispute action. */
   carried?: string | null;
   outcome?: FederationVerdict | null;
   idempotencyKey?: string | null;
