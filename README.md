@@ -1127,9 +1127,10 @@ canonical form of `criteria`, which is what the Server stores as the permit's
 `actionDigest`. Compute it from the action you are about to run: a redeem whose
 digest differs from the approved one is refused, so an approval covers exactly
 the action the approver read. The digest is taken over what `JSON.stringify`
-sends, so a `Date` hashes as its ISO string, and a value JSON would send as
-something else (`NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`) throws a
-`TypeError` naming the member. `records.search({ actionDigest, status: 'APPROVED' })`
+sends, read back from that text: a `Date` hashes as its ISO string, `NaN` and a
+hole in an array as `null`, so it is the digest of the body the Server
+receives. Criteria JSON cannot send (a `BigInt`, a cycle) throw a `TypeError`.
+`records.search({ actionDigest, status: 'APPROVED' })`
 finds an approval that already covers an action.
 
 A permit Type declares `approval`: how long a request waits for a decision
@@ -1160,10 +1161,11 @@ on a chain whose signatures verify under your pin too, and the chain's verdict
 otherwise (an unmet pin reads `unanchored`, with `overall: 'unproven'`).
 `status` is set when the export's end is held, by `expectedEntryCount` (a
 count you hold from the Server, which the export meets; the export's own
-`totalEntries` is unsigned and its checkpoint is a floor), or when an entry ended the
-permit. A chain cut from its end still verifies entry by entry, so without
-either `status` is `null` and `lastEntryStatus` is the last one the export
-holds.
+`totalEntries` is unsigned and its checkpoint is a floor), or when an entry
+ended the permit (a denial, a revocation, an expiry or its last redemption). A
+chain cut from its end still verifies entry by entry, so without either
+`status` is `null` and `lastEntryStatus` is the last one the export holds.
+Both are read from a chain that verifies and are `null` on one that does not.
 
 An API gateway can ask the Server whether a request needs an approval before
 forwarding it. Which requests it holds is the org's gate policy:
