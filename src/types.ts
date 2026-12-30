@@ -1907,7 +1907,7 @@ export interface CoSignPeerLeg {
   attempts?: number;
   /** When the last attempt ran. Null before the first. */
   lastAttemptedAt?: string | null;
-  /** The last failed attempt's message (at most 500 characters). Admin and platform keys only; null for every other reader, which reads `lastErrorReason`. */
+  /** The last failed attempt's message (at most 1000 characters; 500 before Server 4.2.0). Admin and platform keys only; null for every other reader, which reads `lastErrorReason`. */
   lastError?: string | null;
   /** `lastError` as a word to branch on. */
   lastErrorReason?: FederationLegErrorReason | null;
@@ -6305,7 +6305,7 @@ export interface FederationDlqEntry {
   attempts?: number | null;
   /** When the leg's last delivery attempt ran. Null with `attempts` null, or before any attempt. */
   lastAttemptedAt?: string | null;
-  /** Why the leg's last delivery attempt failed (at most 500 characters). Null with `attempts` null. */
+  /** Why the leg's last delivery attempt failed (at most 1000 characters; 500 before Server 4.2.0). Null with `attempts` null. */
   lastError?: string | null;
 }
 
